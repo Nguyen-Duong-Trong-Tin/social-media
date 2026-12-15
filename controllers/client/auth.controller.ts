@@ -9,6 +9,7 @@ import shortUniqueKeyUtil from "../../utils/shortUniqueKey.util";
 import { EUserOnline, EUserStatus } from "../../enums/user.enum";
 import sendMailHelper from "../../helpers/sendMail.helper";
 import { uploadImageFromUrl } from "../../utils/cloudinary.util";
+import publicAuthController from "../public/auth.controller";
 
 const buildFrontendRedirectUrl = ({
   accessToken,
@@ -376,6 +377,11 @@ const googleLogin = async (_req: Request, res: Response) => {
 
 // GET /v1/auth/google/callback
 const googleCallback = async (req: Request, res: Response) => {
+  // Dang nhap bat dau tu API public (/v1/public/auth/google) dung chung redirect URI nay
+  if (publicAuthController.isPublicGoogleState(req.query.state)) {
+    return publicAuthController.googleCallback(req, res);
+  }
+
   try {
     const { code, error } = req.query as {
       code?: string;

@@ -21,6 +21,7 @@ const shortUniqueKey_util_1 = __importDefault(require("../../utils/shortUniqueKe
 const user_enum_1 = require("../../enums/user.enum");
 const sendMail_helper_1 = __importDefault(require("../../helpers/sendMail.helper"));
 const cloudinary_util_1 = require("../../utils/cloudinary.util");
+const auth_controller_1 = __importDefault(require("../public/auth.controller"));
 const buildFrontendRedirectUrl = ({ accessToken, refreshToken, userId, userSlug, error, }) => {
     const fallback = "http://localhost:5173/login";
     const base = process.env.GOOGLE_OAUTH_FRONTEND_REDIRECT || fallback;
@@ -339,6 +340,10 @@ const googleLogin = (_req, res) => __awaiter(void 0, void 0, void 0, function* (
 });
 // GET /v1/auth/google/callback
 const googleCallback = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    // Dang nhap bat dau tu API public (/v1/public/auth/google) dung chung redirect URI nay
+    if (auth_controller_1.default.isPublicGoogleState(req.query.state)) {
+        return auth_controller_1.default.googleCallback(req, res);
+    }
     try {
         const { code, error } = req.query;
         if (error) {

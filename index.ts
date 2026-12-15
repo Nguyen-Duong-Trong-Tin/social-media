@@ -39,6 +39,8 @@ import adminRoutes from "./routes/admin/index.route";
 adminRoutes(app);
 import clientRoutes from "./routes/client/index.route";
 clientRoutes(app);
+import publicRoutes from "./routes/public/index.route";
+publicRoutes(app);
 
 // socket
 import { createServer } from "http";

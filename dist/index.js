@@ -34,6 +34,8 @@ const index_route_1 = __importDefault(require("./routes/admin/index.route"));
 (0, index_route_1.default)(app);
 const index_route_2 = __importDefault(require("./routes/client/index.route"));
 (0, index_route_2.default)(app);
+const index_route_3 = __importDefault(require("./routes/public/index.route"));
+(0, index_route_3.default)(app);
 // socket
 const http_1 = require("http");
 const socket_io_1 = require("socket.io");
