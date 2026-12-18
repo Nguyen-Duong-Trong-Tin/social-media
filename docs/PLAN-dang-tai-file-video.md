@@ -1,0 +1,804 @@
+# PLAN · Đăng tải tài liệu & video cho khách hàng (API public)
+
+Cập nhật: 18/12/2026 · Backend: `social-media` (phần `/v1/public`) · Khách hàng đầu tiên: `kho-tai-lieu-static`
+
+## Cách dùng file này
+
+1. Mở AI (Claude Code) ở thư mục `Downloads/test`, nơi chứa cả `social-media/` và `kho-tai-lieu-static/`.
+2. Làm lần lượt theo bảng **Tiến độ**. Mỗi bước: copy nguyên khối prompt → dán cho AI → đợi AI làm xong → chạy phần **Tự kiểm tra** → tích ô tiến độ → tự commit.
+3. Nên mở cuộc trò chuyện mới cho mỗi bước. Prompt nào cũng bảo AI đọc mục 1 và 3 của file này, nên AI vẫn đủ bối cảnh.
+4. Muốn đổi thiết kế (tên trường, giới hạn, endpoint...), sửa mục 3 trước rồi mới prompt tiếp, để các bước sau làm theo bản mới.
+5. Commit trong `social-media` sẽ chạy hook pre-commit (kiểm tra kiểu, build `dist/`) nên hơi lâu, đó là bình thường.
+
+## Tiến độ
+
+- [ ] **Bước 0** · Tạo kho lưu file, kiểm tra MongoDB, khai báo biến môi trường *(bạn tự làm)*
+- [ ] **BE-1** · Nền móng: cấu hình, nhận diện app, chờ DB, kết nối kho file
+- [ ] **BE-2** · Xin URL tải lên, hủy tệp, xem dung lượng đã dùng
+- [ ] **BE-3** · Tạo bài đăng
+- [ ] **BE-4** · Danh sách và chi tiết
+- [ ] **BE-5** · Sửa, xóa, đếm lượt xem và lượt tải
+- [ ] **BE-6** · Viết tài liệu API, rà soát backend, deploy
+- [ ] **FE-1** · `api.js`: gửi tên app, hàm tải tệp có %, quay lại trang cũ sau đăng nhập
+- [ ] **FE-2** · Trang đăng: chọn loại, kéo thả, thanh %, hủy tệp
+- [ ] **FE-3** · Trang đăng: thông tin, quyền xem, nút Đăng, "Bài đăng của tôi"
+- [ ] **FE-4** · Kho tài liệu: lọc, tìm, sắp xếp, phân trang
+- [ ] **FE-5** · Chi tiết tài liệu: xem trước, tải xuống, sửa và xóa
+- [ ] **FE-6** · Bài giảng video: danh sách, trình phát, nhớ phút đã xem
+- [ ] **FE-7** · Hoàn thiện: README, rà soát, deploy
+- Mở rộng, tùy chọn (làm sau FE-7, thứ tự nào cũng được):
+  - [ ] **MR-1** · Ảnh bìa video tự động
+  - [ ] **MR-2** · Video bằng link YouTube
+  - [ ] **MR-3** · Trang chủ và bộ lọc dùng số liệu thật
+  - [ ] **MR-4** · Trang cá nhân: quản lý bài đăng, lịch sử xem
+  - [ ] **MR-5** · Bình luận, hỏi đáp
+  - [ ] **MR-6** · Đánh giá sao
+  - [ ] **MR-7** · Tự dọn tệp đã tải lên nhưng không đăng
+  - [ ] **MR-8** · Tải video rất lớn theo từng phần
+
+---
+
+## 1. Những điều đã chốt
+
+| Vấn đề | Cách làm |
+|---|---|
+| Dùng chung cơ sở dữ liệu | API public ghi vào **cùng MongoDB với social-media** (`DATABASE_URL`), trong 2 collection mới: `publicPosts` (bài đăng) và `publicUploads` (tệp đã tải lên). Không đọc, không ghi collection cũ của social-media. |
+| Tách dữ liệu giữa các khách hàng | Mỗi frontend có một **tên app** dễ đọc, gửi trong header `X-App-Name`. Frontend hiện tại: `kho-tai-lieu-static`. Mỗi app chỉ thấy dữ liệu của mình. |
+| Người đăng | Tài khoản Google đăng nhập qua API public (token đã có sẵn). Không dùng bảng `users` của social-media. |
+| Nơi lưu file | Social-media **giữ Cloudinary**. File của khách hàng lưu ở **kho riêng chuẩn S3**: khuyên dùng **Cloudflare R2**; không có thẻ thanh toán quốc tế thì dùng **Backblaze B2**. Hai nơi dùng chung code, chỉ khác biến môi trường (xem mục 2). |
+| Cách tải lên | Trình duyệt **đẩy file thẳng lên kho** bằng URL đã ký sẵn (presigned URL). File không đi qua Vercel, vì Vercel mặc định chỉ nhận tối đa 4,5 MB mỗi request. |
+| Duyệt bài | **Không có.** Bấm "Đăng" là hiện ngay; "Lưu nháp" = chỉ mình tôi thấy. |
+| Ai được đăng | Mọi tài khoản Google đã đăng nhập. Muốn giới hạn thì khai `PUBLIC_UPLOAD_ALLOWED_EMAILS`. |
+| Vị trí code backend | Chỉ thêm file trong các thư mục `public` (`routes/`, `controllers/`, `services/`, `validates/`, `middlewares/`). File buộc phải nằm ở thư mục dùng chung (`models/`, `interfaces/`, `enums/`, `helpers/`, `configs/`) thì đặt tên có tiền tố `public`, giống `utils/publicToken.util.ts` và `helpers/publicRedirect.helper.ts` hiện có. Không sửa code admin, client. |
+| Giao diện | Nối `kho-tai-lieu-static` với API thật, giữ nguyên HTML/CSS đang có. Phần nào chưa có backend thì ẩn đi, không xóa. |
+
+## 2. Nơi lưu file cho khách hàng
+
+Không có dịch vụ đáng tin nào **miễn phí mà không giới hạn**. Hai lựa chọn dưới đây miễn phí 10 GB, vượt mức thì tính tiền theo dung lượng thực dùng và rất rẻ. Code viết theo chuẩn S3, nên sau này đổi sang AWS S3, Wasabi hay MinIO cũng chỉ cần đổi biến môi trường.
+
+| | Cloudinary Free (social-media đang dùng) | **Cloudflare R2** (khuyên dùng) | **Backblaze B2** (thay thế) | YouTube |
+|---|---|---|---|---|
+| Miễn phí | 25 credit/tháng; 1 credit = 1 GB lưu trữ, hoặc 1 GB băng thông, hoặc 1.000 lần xử lý ảnh | 10 GB lưu trữ, 1 triệu lượt ghi, 10 triệu lượt đọc mỗi tháng | 10 GB lưu trữ | Không giới hạn |
+| Tải về, xem video | Trừ vào credit | **Miễn phí, không giới hạn** | Miễn phí tới 3 lần dung lượng đang lưu, vượt thì 0,01 USD/GB | Miễn phí |
+| Vượt mức | Lên gói trả phí | ≈ 0,015 USD/GB/tháng (lưu 100 GB ≈ 1,35 USD/tháng) | ≈ 7 USD/TB/tháng | – |
+| Cỡ tối đa 1 file | Tài liệu 10 MB, video 100 MB | 5 GiB mỗi lần tải (tải theo từng phần thì tới ~5 TiB) | 5 GB mỗi lần tải (tải theo từng phần thì tới 10 TB) | – |
+| Lưu được | Ảnh, video, tài liệu | Mọi loại file | Mọi loại file | **Chỉ video** |
+| Đăng ký | – | Khi kích hoạt R2, Cloudflare có thể đòi thêm thẻ hoặc PayPal (không trừ tiền nếu dùng trong mức miễn phí) | **Không cần thẻ** | Phải cấp quyền kênh YouTube; upload qua API bị giới hạn quota |
+
+**Vì sao chọn R2:** video tốn băng thông nhất, và R2 không tính tiền băng thông tải về. YouTube vẫn dùng được cho bài giảng dài, nhưng làm theo kiểu "dán link" (bước MR-2) thay vì upload qua API.
+
+Nguồn: [R2 pricing](https://developers.cloudflare.com/r2/pricing), [R2 limits](https://developers.cloudflare.com/r2/platform/limits), [R2 presigned URLs](https://developers.cloudflare.com/r2/api/s3/presigned-urls/), [R2 CORS](https://developers.cloudflare.com/r2/buckets/cors), [B2 pricing](https://www.backblaze.com/cloud-storage/pricing), [Cloudinary pricing](https://cloudinary.com/pricing), [Vercel payload limit](https://vercel.com/docs/errors/FUNCTION_PAYLOAD_TOO_LARGE).
+
+---
+
+## 3. Thiết kế chung (AI đọc mục này trước mỗi bước)
+
+### 3.1 Luồng đăng một tệp
+
+```
+1. Trình duyệt → POST /v1/public/uploads/sign { purpose, fileName, size }
+   Backend     → kiểm tra đăng nhập, định dạng, dung lượng, hạn mức; ghi publicUploads (pending)
+               ← { key, uploadUrl, headers }
+2. Trình duyệt → PUT uploadUrl: gửi thẳng tới kho R2/B2, có thanh %
+3. Trình duyệt → POST /v1/public/posts { title, ..., file: { key, name } }
+   Backend     → HEAD key trên kho (có thật không, đúng cỡ không) → lưu publicPosts, đánh dấu tệp "used"
+4. Trình duyệt → GET /v1/public/posts, GET /v1/public/posts/:id
+   Backend     ← dữ liệu + URL xem / URL tải đã ký (có hạn)
+5. Trình duyệt → <video src>, <iframe src>: lấy file thẳng từ kho
+```
+
+### 3.2 Nhận diện khách hàng (app)
+
+- Mọi request tới `/v1/public/uploads/*` và `/v1/public/posts/*` gửi header `X-App-Name: kho-tai-lieu-static`.
+- App hợp lệ: mặc định `kho-tai-lieu-static`; thêm app khác bằng biến `PUBLIC_APPS` (cách nhau dấu phẩy). Tên app chỉ gồm chữ thường, số, dấu gạch ngang, dài 3–50 ký tự.
+- Thiếu hoặc sai → `400 Header 'X-App-Name' is missing or not allowed (see PUBLIC_APPS)`.
+- Mọi bản ghi có trường `app`, mọi truy vấn lọc theo `app`, mọi key file bắt đầu bằng `<app>/`.
+
+### 3.3 Dữ liệu MongoDB
+
+**`publicUploads`**: mỗi tệp đã xin URL tải lên (model `models/publicUpload.model.ts`)
+
+| Trường | Kiểu | Ghi chú |
+|---|---|---|
+| `app` | string | |
+| `ownerId` | string | `id` Google trong token public |
+| `purpose` | `document` \| `video` \| `attachment` \| `thumbnail` | |
+| `key` | string, unique | đường dẫn file trong kho |
+| `name` | string | tên tệp gốc |
+| `size` | number (byte) | lúc xin URL là số người dùng khai; lúc đăng bài cập nhật số thật |
+| `mimeType`, `ext` | string | server tự quyết theo đuôi file |
+| `status` | `pending` \| `used` \| `deleted` | `pending` = đã xin URL, chưa đăng bài |
+| `postId` | string \| `null` | bài đăng đang dùng tệp |
+| `createdAt`, `updatedAt` | date | `timestamps: true` |
+
+Dung lượng đã dùng của một người = tổng `size` các tệp `pending` + `used` của người đó trong app.
+
+**`publicPosts`**: bài đăng tài liệu hoặc video (model `models/publicPost.model.ts`)
+
+| Trường | Kiểu | Ghi chú |
+|---|---|---|
+| `app` | string | |
+| `kind` | `document` \| `video` | |
+| `title` | string, 1–200 ký tự | |
+| `description` | string, ≤ 5000, mặc định `""` | |
+| `subject` | `toan` `ly` `hoa` `sinh` `van` `anh` `su` `dia` `gdcd` `tin` `khac` | trùng tên class CSS `sub-*` của frontend |
+| `grade` | `10` \| `11` \| `12` \| `null` | |
+| `docType` | `de-thi` `chuyen-de` `ly-thuyet` `so-do-tu-duy` `khac` \| `null` | chỉ tài liệu |
+| `hasAnswer` | boolean, mặc định `false` | "Có đáp án / lời giải" |
+| `tags` | string[], ≤ 10 thẻ, mỗi thẻ ≤ 30 ký tự | viết thường, không trùng |
+| `visibility` | `public` \| `private` | "Tất cả học sinh" / "Chỉ mình tôi" |
+| `allowDownload` | boolean, mặc định `true` | |
+| `file` | `{ key, name, size, mimeType, ext }` | tệp chính |
+| `attachments` | mảng `{ key, name, size, mimeType, ext }`, ≤ 3 | tài liệu kèm video |
+| `thumbnail` | `{ key, size, mimeType }` \| `null` | ảnh bìa video |
+| `durationSec` | number \| `null` | thời lượng video, frontend đọc trước khi tải lên |
+| `owner` | `{ id, email, name, picture }` | lấy từ token |
+| `stats` | `{ views, downloads }`, mặc định 0 | |
+| `searchText` | string | tiêu đề + thẻ + tên người đăng, viết thường, bỏ dấu |
+| `deleted`, `deletedAt` | boolean, date | xóa mềm như các model cũ |
+| `createdAt`, `updatedAt` | date | `timestamps: true` |
+
+Index: `{ app: 1, deleted: 1, visibility: 1, kind: 1, createdAt: -1 }` và `{ app: 1, "owner.id": 1, createdAt: -1 }`.
+
+Nhãn tiếng Việt (đặt trong `configs/publicUpload.config.ts`, trả cho frontend qua `GET /uploads/config`):
+
+- Môn: `toan` Toán · `ly` Vật lí · `hoa` Hóa học · `sinh` Sinh học · `van` Ngữ văn · `anh` Tiếng Anh · `su` Lịch sử · `dia` Địa lí · `gdcd` GDCD · `tin` Tin học · `khac` Khác
+- Loại tài liệu: `de-thi` Đề thi thử · `chuyen-de` Chuyên đề · `ly-thuyet` Tóm tắt lý thuyết · `so-do-tu-duy` Sơ đồ tư duy · `khac` Khác
+- Lớp: 10, 11, 12
+
+### 3.4 Lưu file
+
+- Key: `<app>/<ownerId>/<purpose>/<yyyyMMdd>-<8 ký tự ngẫu nhiên>-<tên-tệp-bỏ-dấu>.<đuôi>`
+  Ví dụ: `kho-tai-lieu-static/1093.../video/20261218-a1b2c3d4-song-co-giao-thoa-song.mp4`
+- Định dạng và dung lượng:
+
+| purpose | Đuôi cho phép | Tối đa mặc định | Đổi bằng biến |
+|---|---|---|---|
+| `document`, `attachment` | pdf, doc, docx, ppt, pptx, xls, xlsx, jpg, jpeg, png, webp | 50 MB | `PUBLIC_UPLOAD_MAX_DOCUMENT_MB` |
+| `video` | mp4, webm | 2048 MB | `PUBLIC_UPLOAD_MAX_VIDEO_MB` |
+| `thumbnail` | jpg, jpeg, png, webp | 2 MB | – |
+
+- **Content-Type do server quyết** theo đuôi tệp (không tin trình duyệt) và được ký vào URL. Trình duyệt phải gửi đúng header `Content-Type` server trả về, sai thì kho trả 403. Nếu SDK hỗ trợ, ký thêm `Content-Length` để kho từ chối tệp khác dung lượng đã khai.
+- Hạn mức mỗi người mỗi app: `PUBLIC_UPLOAD_QUOTA_MB` (mặc định 5120; `0` = không giới hạn).
+- Chỉ cho một số email đăng (nếu khai): `PUBLIC_UPLOAD_ALLOWED_EMAILS`, ví dụ `a@gmail.com,@truong.edu.vn` (mục bắt đầu bằng `@` = cả tên miền). Để trống = ai đăng nhập cũng được.
+- Thời hạn URL ký: tải lên (PUT) 2 giờ; xem / phát (GET, `inline`) 6 giờ; tải xuống (GET, `attachment` kèm tên tệp gốc) 10 phút.
+- Khi tạo bài, server gọi HEAD cho từng key: tệp phải tồn tại, thuộc đúng app và đúng người (`publicUploads` đang `pending`), dung lượng thật không vượt giới hạn. Sai thì xóa tệp và trả 400.
+- Kho chưa khai biến môi trường → các endpoint cần kho trả `503 File storage is not configured`.
+
+### 3.5 Danh sách API
+
+Gốc `/v1/public`. Mọi endpoint dưới đây cần header `X-App-Name`. Cột "Đăng nhập": `có` = bắt buộc `Authorization: Bearer <token>`; `tùy` = không bắt buộc, có token thì server biết người xem có phải chủ bài không.
+
+| Method | Đường dẫn | Đăng nhập | Chức năng |
+|---|---|---|---|
+| GET | `/uploads/config` | không | Giới hạn, định dạng, danh sách môn, loại tài liệu, lớp |
+| GET | `/uploads/usage` | có | `{ usedBytes, quotaBytes }` (`quotaBytes` = `null` nếu không giới hạn) |
+| POST | `/uploads/sign` | có | Body `{ purpose, fileName, size }` → `{ key, uploadUrl, method: "PUT", headers, expiresIn, maxBytes }` |
+| DELETE | `/uploads` | có | Body `{ key }`: xóa tệp đã tải lên nhưng chưa đăng (nút X, Hủy) |
+| POST | `/posts` | có | Tạo bài đăng từ các key đã tải lên |
+| GET | `/posts` | tùy | Danh sách: lọc, tìm, sắp xếp, phân trang. `mine=1` = bài của tôi (cần đăng nhập, gồm cả bài riêng tư) |
+| GET | `/posts/:id` | tùy | Chi tiết, kèm `fileUrl`, `attachments[].url`, `thumbnailUrl`, `isOwner`, `canDownload` |
+| PATCH | `/posts/:id` | có (chủ bài) | Sửa thông tin, không đổi tệp |
+| DELETE | `/posts/:id` | có (chủ bài) | Xóa mềm bài, xóa hẳn tệp trong kho |
+| POST | `/posts/:id/view` | không | +1 lượt xem (frontend gọi 1 lần mỗi phiên) |
+| POST | `/posts/:id/download` | tùy | Kiểm tra quyền tải, +1 lượt tải, trả `{ url }` |
+
+Query của `GET /posts`: `kind`, `subject` (nhiều giá trị cách nhau dấu phẩy), `grade`, `docType`, `ext` (nhiều giá trị), `hasAnswer=1`, `q` (tìm không dấu, mọi từ đều phải khớp), `sort` = `newest` | `views` | `downloads` (mặc định `newest`), `page` (mặc định 1), `limit` (mặc định 12, tối đa 50), `mine=1`, `exclude=<id>`.
+
+- Mỗi phần tử danh sách: `id, kind, title, subject, subjectLabel, grade, docType, docTypeLabel, hasAnswer, tags, visibility, file { name, size, ext }, durationSec, thumbnailUrl, owner { name, picture }, stats, createdAt`.
+- Danh sách trả `{ items, pagination: { page, limit, total, totalPages } }`.
+- Chi tiết = phần tử danh sách + `description, allowDownload, fileUrl, attachments [{ name, size, ext, url }], isOwner, canDownload, updatedAt`.
+- **Không bao giờ trả ra ngoài:** email người đăng, `owner.id`, `searchText`, `key` của tệp, khóa bí mật.
+
+Mã lỗi: 400 dữ liệu sai · 401 chưa đăng nhập hoặc token hết hạn · 403 không phải chủ bài, email không được phép, không cho tải · 404 không có, hoặc là bài riêng tư của người khác · 409 tệp đã được dùng · 413 vượt dung lượng hoặc hạn mức · 429 gửi quá nhiều · 503 DB hoặc kho chưa sẵn sàng.
+
+### 3.6 Quy ước code
+
+**Backend `social-media`**
+
+- File mới:
+  - `configs/publicUpload.config.ts`: đọc biến môi trường, định dạng, MIME, giới hạn, nhãn môn / loại / lớp
+  - `helpers/publicApp.helper.ts`: danh sách app hợp lệ (viết giống `helpers/publicRedirect.helper.ts`)
+  - `helpers/publicText.helper.ts`: bỏ dấu tiếng Việt (cả `đ` → `d`), escape regex
+  - `models/publicUpload.model.ts`, `models/publicPost.model.ts`, `interfaces/publicPost.interface.ts`, `enums/publicPost.enum.ts`
+  - `middlewares/public/app.middleware.ts` (`requireApp`), `middlewares/public/database.middleware.ts` (`requireDatabase`); thêm `optionalUser` vào `middlewares/public/auth.middleware.ts`
+  - `services/public/storage.service.ts` (kho S3), `services/public/upload.service.ts`, `services/public/post.service.ts`
+  - `validates/public/upload.validate.ts`, `validates/public/post.validate.ts`
+  - `controllers/public/upload.controller.ts`, `controllers/public/post.controller.ts`
+  - `routes/public/upload.route.ts`, `routes/public/post.route.ts`, đăng ký trong `routes/public/index.route.ts`
+- Trả JSON `{ status: true, message: "OK", data }` hoặc `{ status: false, message }`. `message` viết tiếng Anh như API public hiện có.
+- Comment tiếng Việt không dấu, giống code hiện tại. Controller có `try/catch`, log `console.error("Public ... error:", error)`. Đọc biến môi trường lúc gọi hàm (như `utils/publicToken.util.ts`), không đọc lúc import.
+- Kiểm tra kiểu bằng `npx tsc --noEmit -p tsconfig.json`. Không dùng `npm run ts.check`, vì lệnh đó ghi đè thư mục `dist/`. Không sửa tay `dist/` (hook pre-commit tự build khi commit).
+- Không đổi luồng AI chat và đăng nhập Google: hai phần đó vẫn phải chạy khi MongoDB tắt.
+- Thư viện thêm: `@aws-sdk/client-s3`, `@aws-sdk/s3-request-presigner`.
+
+**Frontend `kho-tai-lieu-static`**
+
+- JS thuần, không thư viện, không build; viết theo style `assets/js/api.js` (IIFE, `"use strict"`), comment tiếng Việt có dấu.
+- Mỗi trang một file `assets/js/<tên-trang>.js`, nạp sau `api.js`.
+- Giữ nguyên markup và class CSS. Danh sách render bằng `<template>` dựng từ thẻ mẫu sẵn có. Phần chưa có backend thì ẩn bằng thuộc tính `hidden`, không xóa.
+- Dữ liệu từ API đưa vào trang bằng `textContent` hoặc thuộc tính, không dùng `innerHTML` (tránh XSS).
+- Chạy thử qua web server (`python3 -m http.server 8080`), không mở bằng `file://`.
+
+### 3.7 Biến môi trường mới (backend)
+
+| Biến | Bắt buộc | Ví dụ / mặc định |
+|---|---|---|
+| `PUBLIC_STORAGE_ENDPOINT` | có | R2: `https://<ACCOUNT_ID>.r2.cloudflarestorage.com` · B2: `https://s3.<region>.backblazeb2.com` |
+| `PUBLIC_STORAGE_REGION` | có | R2: `auto` · B2: phần region trong endpoint, ví dụ `us-west-004` |
+| `PUBLIC_STORAGE_BUCKET` | có | `kho-tai-lieu-files` |
+| `PUBLIC_STORAGE_ACCESS_KEY_ID` | có | |
+| `PUBLIC_STORAGE_SECRET_ACCESS_KEY` | có | |
+| `PUBLIC_APPS` | không | thêm app ngoài `kho-tai-lieu-static`, ví dụ `nhom-2,nhom-3` |
+| `PUBLIC_UPLOAD_MAX_DOCUMENT_MB` | không | `50` |
+| `PUBLIC_UPLOAD_MAX_VIDEO_MB` | không | `2048` |
+| `PUBLIC_UPLOAD_QUOTA_MB` | không | `5120` (`0` = không giới hạn) |
+| `PUBLIC_UPLOAD_ALLOWED_EMAILS` | không | để trống = ai đăng nhập cũng được |
+
+Dùng lại `DATABASE_URL`, `TOKEN_SECRET` / `PUBLIC_TOKEN_SECRET` đang có.
+
+---
+
+## 4. Bước 0 · Chuẩn bị (bạn tự làm, không cần AI)
+
+### 0.1 Tạo kho lưu file (chọn một trong hai)
+
+**Cách A · Cloudflare R2 (khuyên dùng)**
+
+1. Vào dash.cloudflare.com → **R2 Object Storage** → kích hoạt R2 (có thể phải thêm thẻ hoặc PayPal).
+2. **Create bucket**, tên `kho-tai-lieu-files`.
+3. Vào bucket → **Settings** → **CORS Policy** → dán đoạn JSON bên dưới.
+4. R2 → **Manage API tokens** → tạo token quyền **Object Read & Write**, chỉ áp dụng cho bucket trên. Lưu lại **Access Key ID**, **Secret Access Key** và endpoint S3 (`https://<ACCOUNT_ID>.r2.cloudflarestorage.com`).
+
+```json
+[
+  {
+    "AllowedOrigins": [
+      "https://kho-tai-lieu-static.vercel.app",
+      "http://localhost:8080",
+      "http://127.0.0.1:8080",
+      "http://localhost:5500"
+    ],
+    "AllowedMethods": ["GET", "PUT", "HEAD"],
+    "AllowedHeaders": ["Content-Type"],
+    "ExposeHeaders": ["ETag"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
+
+**Cách B · Backblaze B2 (không cần thẻ)**
+
+1. Đăng ký B2 Cloud Storage ở backblaze.com → **Create a Bucket**, chọn **Private**, tên `kho-tai-lieu-files`.
+2. Ghi lại **Endpoint** của bucket (dạng `s3.us-west-004.backblazeb2.com`). Region là phần ở giữa (`us-west-004`).
+3. **Application Keys** → tạo key chỉ cho bucket này, quyền Read and Write → lưu **keyID** và **applicationKey**.
+4. CORS: màn hình web của B2 chỉ tạo được quy tắc CORS đơn giản, không đủ cho trình duyệt tải lên (PUT). Đặt quy tắc dưới đây bằng B2 CLI (`b2 bucket update ... --cors-rules '<JSON>'`; cú pháp đổi theo phiên bản, xem `--help`), hoặc nhờ AI viết lệnh theo tài liệu B2.
+
+```json
+[
+  {
+    "corsRuleName": "kho-tai-lieu",
+    "allowedOrigins": [
+      "https://kho-tai-lieu-static.vercel.app",
+      "http://localhost:8080",
+      "http://127.0.0.1:8080",
+      "http://localhost:5500"
+    ],
+    "allowedOperations": ["s3_put", "s3_get", "s3_head"],
+    "allowedHeaders": ["content-type"],
+    "exposeHeaders": ["etag"],
+    "maxAgeSeconds": 3600
+  }
+]
+```
+
+### 0.2 Kiểm tra MongoDB
+
+`docs/public-api.md` có ghi database có lúc bị tạm dừng. Mở MongoDB Atlas, bảo đảm cluster đang chạy. Chạy `cd social-media && npm start`, thấy dòng `Connect success.` là được.
+
+### 0.3 Khai báo biến môi trường (mục 3.7)
+
+- Máy của bạn: thêm vào `social-media/.env`.
+- Bản thật: Vercel → Project `social-media` → Settings → Environment Variables, xong thì Redeploy.
+
+### 0.4 Tạo nhánh
+
+Trong cả hai repo: `git checkout -b feature/public-upload`.
+
+### 0.5 Chuẩn bị để tự kiểm tra
+
+Để sẵn `test.pdf` (PDF nhỏ bất kỳ) và `test.mp4` (video ngắn) trong thư mục `Downloads/test`.
+
+```bash
+# Terminal 1: backend
+cd social-media && npm start
+
+# Terminal 2: frontend
+cd kho-tai-lieu-static && python3 -m http.server 8080
+# Mở http://localhost:8080, Console của trình duyệt gõ:
+#   localStorage.setItem("ktl.apiBase", "http://localhost:3000/v1/public")
+
+# Terminal 3 (ở thư mục Downloads/test): biến dùng cho curl
+export API=http://localhost:3000/v1/public
+export APP=kho-tai-lieu-static
+# Token cách 1: đăng nhập Google ở http://localhost:8080, rồi Console gõ localStorage.getItem("ktl.token")
+# Token cách 2: tạo token thử bằng secret trong social-media/.env
+export TOKEN=$(cd social-media && npx ts-node -e 'require("dotenv").config(); const t=require("./utils/publicToken.util").default; console.log(t.generateAccessToken({id:"test-user-1",email:"test@example.com",name:"Người thử",provider:"google"}))')
+```
+
+---
+
+## 5. Backend (repo `social-media`)
+
+### BE-1 · Nền móng
+
+```text
+Đọc social-media/docs/PLAN-dang-tai-file-video.md (mục 1 và 3) rồi làm bước BE-1 trong repo social-media.
+Tuân thủ mục 3.6: chỉ thêm file đúng chỗ, không sửa admin/client, không sửa dist/.
+
+Việc cần làm:
+1. Cài @aws-sdk/client-s3 và @aws-sdk/s3-request-presigner (vào dependencies).
+2. configs/publicUpload.config.ts: đọc các biến ở mục 3.7 (có giá trị mặc định); bảng đuôi tệp → MIME theo từng purpose và giới hạn dung lượng ở mục 3.4; danh sách môn, loại tài liệu, lớp kèm nhãn tiếng Việt ở mục 3.3.
+3. helpers/publicApp.helper.ts và middlewares/public/app.middleware.ts (requireApp): đọc header X-App-Name, kiểm tra theo mục 3.2, đặt res.locals.publicApp.
+4. middlewares/public/database.middleware.ts (requireDatabase): mongoose đã kết nối thì cho qua; đang kết nối thì chờ tối đa 5 giây; đang ngắt kết nối thì gọi lại database.connect() trong configs/database.config.ts (tối đa 1 lần mỗi 30 giây) và trả 503 "Database is unavailable, please try again later".
+5. Thêm optionalUser vào middlewares/public/auth.middleware.ts: token hợp lệ thì đặt res.locals.publicUser; không có hoặc sai thì bỏ qua, không trả lỗi.
+6. services/public/storage.service.ts: tạo S3Client từ PUBLIC_STORAGE_*, đặt requestChecksumCalculation và responseChecksumValidation = "WHEN_REQUIRED" (bản SDK mới tự thêm checksum, R2/B2 hay báo lỗi với URL ký dùng trên trình duyệt). Các hàm:
+   - isConfigured()
+   - createUploadUrl({ key, contentType, contentLength?, expiresIn })
+   - createViewUrl({ key, fileName, expiresIn }): Content-Disposition inline
+   - createDownloadUrl({ key, fileName, expiresIn }): Content-Disposition attachment, tên tiếng Việt dùng filename*=UTF-8'' kèm tên không dấu dự phòng
+   - headObject(key): trả { size, contentType }, hoặc null nếu không có
+   - deleteObjects(keys)
+7. GET /v1/public/uploads/config (routes/public/upload.route.ts, controllers/public/upload.controller.ts, đăng ký trong routes/public/index.route.ts): middleware requireApp, không cần database. Trả { app, storageConfigured, limits (MB), formats theo purpose, subjects, docTypes, grades, quotaMb, maxAttachments, maxTags }.
+8. Thêm các biến mới vào .env.example kèm comment ngắn (không ghi giá trị bí mật).
+
+Xong thì chạy npx tsc --noEmit -p tsconfig.json cho tới khi hết lỗi. Báo lại danh sách file đã đổi. Không commit.
+```
+
+**Tự kiểm tra**
+
+```bash
+curl -s "$API" | jq .message                                      # "Public API is running"
+curl -s "$API/uploads/config" -H "X-App-Name: $APP" | jq .data   # storageConfigured: true
+curl -s "$API/uploads/config" -H "X-App-Name: app-la" | jq        # 400
+```
+
+### BE-2 · Xin URL tải lên, hủy tệp, dung lượng đã dùng
+
+```text
+Đọc social-media/docs/PLAN-dang-tai-file-video.md (mục 1 và 3) rồi làm bước BE-2 trong repo social-media. BE-1 đã xong (config, requireApp, requireDatabase, optionalUser, storage.service).
+
+1. Tạo enums/publicPost.enum.ts (purpose, trạng thái tệp, kind, visibility) và models/publicUpload.model.ts theo bảng publicUploads ở mục 3.3 (key unique, index { app, ownerId, status }).
+2. POST /v1/public/uploads/sign: requireApp, requireUser, requireDatabase, rateLimit 30 lần/phút. Validate trong validates/public/upload.validate.ts: body { purpose, fileName (1–255 ký tự), size (số nguyên > 0) }.
+   Kiểm tra theo thứ tự:
+   - kho chưa cấu hình → 503
+   - email không thuộc PUBLIC_UPLOAD_ALLOWED_EMAILS (nếu có khai) → 403
+   - đuôi tệp không hợp lệ với purpose → 400, nêu các đuôi cho phép
+   - size vượt giới hạn của purpose → 413
+   - dung lượng đã dùng + size vượt PUBLIC_UPLOAD_QUOTA_MB → 413, nêu số đã dùng và hạn mức
+   Tạo key theo mục 3.4 (bỏ dấu tên tệp bằng utils/slug.util.ts, tối đa 60 ký tự, giữ đuôi), MIME lấy từ config theo đuôi. Ghi publicUploads (status pending, size = số khai). Ký URL PUT 2 giờ.
+   Nếu SDK hỗ trợ thì ký kèm Content-Length; ghi rõ trong phần báo cáo là đã ký hay chưa, để tôi thử bằng curl.
+   Trả { key, uploadUrl, method: "PUT", headers: { "Content-Type": ... }, expiresIn, maxBytes }.
+3. DELETE /v1/public/uploads: requireApp, requireUser, requireDatabase. Body { key }. Chỉ xử lý tệp của chính người đó trong app (không thấy → 404; tệp đã dùng cho bài đăng → 409). Xóa trong kho, đặt status deleted.
+4. GET /v1/public/uploads/usage: requireApp, requireUser, requireDatabase. Trả { usedBytes, quotaBytes } (quotaBytes = null nếu không giới hạn).
+Logic đặt trong services/public/upload.service.ts, controller chỉ gọi service.
+
+Chạy npx tsc --noEmit -p tsconfig.json tới khi hết lỗi. Báo lại file đã đổi. Không commit.
+```
+
+**Tự kiểm tra**
+
+```bash
+# Ký URL cho test.pdf
+SIZE=$(stat -f%z test.pdf)
+curl -s -X POST "$API/uploads/sign" -H "X-App-Name: $APP" -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"purpose\":\"document\",\"fileName\":\"Đề thi thử.pdf\",\"size\":$SIZE}" | tee /tmp/sign.json | jq
+
+# Đẩy tệp lên kho → in ra 200
+curl -s -o /dev/null -w "%{http_code}\n" -X PUT -H "Content-Type: application/pdf" \
+  --data-binary @test.pdf "$(jq -r .data.uploadUrl /tmp/sign.json)"
+
+# Dung lượng đã dùng tăng lên
+curl -s "$API/uploads/usage" -H "X-App-Name: $APP" -H "Authorization: Bearer $TOKEN" | jq
+```
+
+- Lặp lại 2 lệnh đầu nhưng ghi ra `/tmp/sign2.json`, rồi hủy tệp thứ hai. Tệp thứ hai biến mất khỏi bucket, tệp thứ nhất còn nguyên (dùng cho BE-3):
+
+```bash
+curl -s -X DELETE "$API/uploads" -H "X-App-Name: $APP" -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" -d "{\"key\":\"$(jq -r .data.key /tmp/sign2.json)\"}" | jq
+```
+
+- `fileName` là `virus.exe` → 400; `size` là `99999999999` → 413; bỏ header Authorization → 401.
+- Nếu AI báo đã ký Content-Length: PUT một tệp khác dung lượng đã khai → kho trả 403.
+
+### BE-3 · Tạo bài đăng
+
+```text
+Đọc social-media/docs/PLAN-dang-tai-file-video.md (mục 1 và 3) rồi làm bước BE-3 trong repo social-media. BE-1, BE-2 đã xong.
+
+1. interfaces/publicPost.interface.ts và models/publicPost.model.ts theo bảng publicPosts ở mục 3.3 (kèm 2 index).
+2. helpers/publicText.helper.ts: normalize(text) (NFD bỏ dấu, đ/Đ → d, viết thường, gộp khoảng trắng) và escapeRegex(text).
+3. POST /v1/public/posts: requireApp, requireUser, requireDatabase, rateLimit 20 lần/phút. Validate trong validates/public/post.validate.ts:
+   - kind document | video; title 1–200 ký tự sau khi trim; description ≤ 5000.
+   - subject, docType, grade thuộc danh sách trong config; docType và hasAnswer chỉ cho document (video thì lưu null / false).
+   - tags ≤ 10 thẻ, mỗi thẻ ≤ 30 ký tự, trim, viết thường, bỏ trùng.
+   - visibility public | private (mặc định public); allowDownload boolean (mặc định true); durationSec ≥ 0 hoặc null (chỉ video).
+   - file { key, name } bắt buộc; attachments (tối đa 3 { key, name }) và thumbnail ({ key }) chỉ cho video.
+4. services/public/post.service.ts, kiểm tra từng key:
+   - Phải có publicUploads cùng app, cùng ownerId, status pending, đúng purpose (document → document, video → video, attachments → attachment, thumbnail → thumbnail). Không có → 400 "File not found or already used, please upload again".
+   - Gọi headObject: không thấy tệp → 400; dung lượng thật vượt giới hạn → xóa tệp, 400. Cập nhật size thật vào publicUploads.
+   - Chuyển sang used bằng cập nhật có điều kiện (status đang pending), để một tệp không bị dùng cho 2 bài khi gửi trùng. Lỗi giữa chừng thì trả các tệp về pending.
+5. Lưu bài: owner lấy từ res.locals.publicUser; stats = { views: 0, downloads: 0 }; searchText = normalize(title + tags + tên người đăng). Gán postId cho các publicUploads liên quan.
+6. Viết sẵn toListItem(post, viewer) và toDetail(post, viewer) theo mục 3.5 (ký thumbnailUrl, fileUrl, attachments[].url; tính isOwner, canDownload; không trả email, owner.id, searchText, key) để BE-4 dùng lại. Trả 201 với toDetail.
+
+Chạy npx tsc --noEmit -p tsconfig.json tới khi hết lỗi. Báo lại file đã đổi. Không commit.
+```
+
+**Tự kiểm tra**
+
+```bash
+KEY=$(jq -r .data.key /tmp/sign.json)
+curl -s -X POST "$API/posts" -H "X-App-Name: $APP" -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"kind\":\"document\",\"title\":\"Sóng cơ – Giao thoa sóng\",\"subject\":\"ly\",\"grade\":12,\"docType\":\"chuyen-de\",\"tags\":[\"Sóng cơ\",\"THPTQG\"],\"file\":{\"key\":\"$KEY\",\"name\":\"Đề thi thử.pdf\"}}" \
+  | tee /tmp/post.json | jq
+```
+
+- Chạy lại đúng lệnh trên → 400 (tệp đã dùng). Đổi key thành chuỗi bịa → 400. Bỏ `title` → 400.
+- Mở `fileUrl` trong kết quả bằng trình duyệt → xem được PDF.
+- Kết quả không có email, key, searchText.
+
+### BE-4 · Danh sách và chi tiết
+
+```text
+Đọc social-media/docs/PLAN-dang-tai-file-video.md (mục 1 và 3) rồi làm bước BE-4 trong repo social-media. BE-1 → BE-3 đã xong (có toListItem / toDetail trong services/public/post.service.ts).
+
+1. GET /v1/public/posts: requireApp, optionalUser, requireDatabase.
+   - Mặc định chỉ lấy bài cùng app, deleted false, visibility public.
+   - mine=1: bắt buộc đăng nhập (không có → 401), lấy bài của chính người đó, gồm cả private.
+   - Lọc: kind, subject (nhiều giá trị cách dấu phẩy), grade, docType, ext (nhiều giá trị, so với file.ext), hasAnswer=1, exclude=<id>. Giá trị không hợp lệ thì bỏ qua, không báo lỗi.
+   - q: normalize bằng publicText.helper, tách từ (tối đa 5 từ), từ nào cũng phải khớp searchText (regex đã escape).
+   - sort: newest (createdAt giảm dần) | views (stats.views) | downloads (stats.downloads), mặc định newest; sắp phụ theo _id để phân trang ổn định.
+   - page ≥ 1, limit 1–50 (mặc định 12). Trả { items, pagination: { page, limit, total, totalPages } }.
+2. GET /v1/public/posts/:id: requireApp, optionalUser, requireDatabase. id không phải ObjectId, khác app, đã xóa, hoặc private mà người xem không phải chủ → 404 "Post not found". Trả toDetail.
+3. Ký URL là phép tính cục bộ, không gọi kho qua mạng; danh sách chỉ ký thumbnailUrl, không gọi HEAD.
+
+Chạy npx tsc --noEmit -p tsconfig.json tới khi hết lỗi. Báo lại file đã đổi. Không commit.
+```
+
+**Tự kiểm tra**
+
+```bash
+curl -s "$API/posts?kind=document&subject=ly&q=song%20co" -H "X-App-Name: $APP" | jq '.data.pagination, [.data.items[].title]'
+curl -s "$API/posts/$(jq -r .data.id /tmp/post.json)" -H "X-App-Name: $APP" | jq
+curl -s "$API/posts?mine=1" -H "X-App-Name: $APP" | jq .message     # 401
+curl -s "$API/posts" -H "X-App-Name: nhom-2" | jq .message          # 400: app chưa khai trong PUBLIC_APPS
+```
+
+### BE-5 · Sửa, xóa, lượt xem, lượt tải
+
+```text
+Đọc social-media/docs/PLAN-dang-tai-file-video.md (mục 1 và 3) rồi làm bước BE-5 trong repo social-media. BE-1 → BE-4 đã xong.
+
+1. PATCH /v1/public/posts/:id: requireApp, requireUser, requireDatabase. Không thấy (theo luật 404 của BE-4) → 404; không phải chủ bài → 403. Cho sửa title, description, subject, grade, docType, hasAnswer, tags, visibility, allowDownload; trường nào cũng tùy chọn, validate giống POST (dùng lại code). Tính lại searchText. Trả toDetail.
+2. DELETE /v1/public/posts/:id: chỉ chủ bài. Đặt deleted = true và deletedAt; xóa file, attachments, thumbnail trong kho; chuyển các publicUploads của bài sang deleted. Lỗi khi xóa trong kho thì chỉ log, vẫn trả 200.
+3. POST /v1/public/posts/:id/view: requireApp, requireDatabase, rateLimit 60 lần/phút. Chỉ tăng với bài public chưa xóa ($inc stats.views). Trả { views }.
+4. POST /v1/public/posts/:id/download: requireApp, optionalUser, requireDatabase, rateLimit 30 lần/phút. Bài không xem được → 404; allowDownload = false và không phải chủ → 403. Query tùy chọn attachment=<số thứ tự> để tải tài liệu kèm video. $inc stats.downloads rồi trả { url } (URL tải xuống 10 phút, đúng tên tệp gốc).
+
+Chạy npx tsc --noEmit -p tsconfig.json tới khi hết lỗi. Báo lại file đã đổi. Không commit.
+```
+
+**Tự kiểm tra**
+
+```bash
+ID=$(jq -r .data.id /tmp/post.json)
+
+# Sửa tiêu đề và chuyển sang "Chỉ mình tôi"
+curl -s -X PATCH "$API/posts/$ID" -H "X-App-Name: $APP" -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" -d '{"title":"Sóng cơ (bản sửa)","visibility":"private"}' | jq .data.title
+
+# Không có token → 404, vì bài đã riêng tư
+curl -s "$API/posts/$ID" -H "X-App-Name: $APP" | jq .message
+
+# Lấy link tải → mở link, tệp tải về đúng tên "Đề thi thử.pdf"
+curl -s -X POST "$API/posts/$ID/download" -H "X-App-Name: $APP" -H "Authorization: Bearer $TOKEN" | jq -r .data.url
+
+# Xóa → true, tệp biến mất khỏi bucket
+curl -s -X DELETE "$API/posts/$ID" -H "X-App-Name: $APP" -H "Authorization: Bearer $TOKEN" | jq .status
+```
+
+### BE-6 · Tài liệu API, rà soát, deploy
+
+```text
+Đọc social-media/docs/PLAN-dang-tai-file-video.md (mục 1 và 3) rồi làm bước BE-6 trong repo social-media. BE-1 → BE-5 đã xong.
+
+1. docs/public-api.md: thêm mục "3. Tài liệu & video": luồng 3 bước có ví dụ fetch và XMLHttpRequest có thanh %, bảng endpoint, body / query, kết quả mẫu, lỗi thường gặp, giới hạn, cách cấu hình CORS của bucket, cách thêm một khách hàng mới. Sửa phần đầu tài liệu: AI chat và đăng nhập Google vẫn không cần MongoDB; tài liệu & video cần MongoDB và kho lưu file. Thêm biến mới vào bảng biến môi trường.
+2. controllers/public/info.controller.ts: thêm các endpoint mới vào danh sách (ghi chú header X-App-Name). Sửa comment đầu routes/public/index.route.ts (hiện ghi "khong dung MongoDB").
+3. Rà soát toàn bộ code BE-1 → BE-5 và sửa nếu thấy: đọc hoặc sửa được dữ liệu của app khác, người khác; dùng được key không phải của mình; regex injection ở q; trả ra email, owner.id, key, searchText; thiếu try/catch; kiểu any không cần thiết; route tĩnh bị route /:id chặn mất.
+
+Chạy npx tsc --noEmit -p tsconfig.json tới khi hết lỗi. Báo lại những gì đã sửa. Không commit.
+```
+
+**Tự kiểm tra**
+
+- Mở `http://localhost:3000/v1/public` thấy các endpoint mới. Đọc lại `docs/public-api.md`.
+- Commit, push, chờ Vercel deploy (đã khai biến môi trường ở Bước 0), rồi thử bản thật:
+
+```bash
+curl -s https://social-media-taupe-pi.vercel.app/v1/public/uploads/config -H "X-App-Name: kho-tai-lieu-static" | jq .data.storageConfigured   # true
+```
+
+---
+
+## 6. Frontend (repo `kho-tai-lieu-static`)
+
+### FE-1 · api.js: tên app, tải tệp có %, quay lại trang cũ
+
+```text
+Đọc social-media/docs/PLAN-dang-tai-file-video.md (mục 1 và 3) rồi làm bước FE-1 trong repo kho-tai-lieu-static. Backend đã xong; API chi tiết ở social-media/docs/public-api.md.
+
+1. assets/js/api.js:
+   - Hằng APP_NAME = "kho-tai-lieu-static"; request() luôn gửi header X-App-Name.
+   - request() nhận thêm options.query (object → query string, bỏ giá trị rỗng / null).
+   - Lỗi 401 khi đang có token → KTL.logout() (token hết hạn hoặc sai).
+   - KTL.uploadFile(file, purpose, onProgress): gọi POST /uploads/sign, rồi PUT tệp lên uploadUrl bằng XMLHttpRequest với đúng headers server trả về. Trả về { promise, abort }; promise trả { key, name, size }; onProgress nhận { loaded, total, percent, etaSeconds }.
+   - KTL.cancelUpload(key) → DELETE /uploads.
+   - KTL.getUploadConfig(): GET /uploads/config, cache trong sessionStorage.
+   - Tiện ích: KTL.formatBytes (860 KB, 1,4 GB), KTL.formatDuration (giây → 45:10 hoặc 1:02:05), KTL.formatNumber (12400 → 12,4k), KTL.timeAgo ("5 phút trước", "Hôm qua"...), KTL.fileIcon(ext).
+   - KTL.requireLogin(): chưa đăng nhập thì lưu location.href vào sessionStorage "ktl.returnTo" rồi chuyển sang dang-nhap.html; trả true/false.
+2. assets/js/dang-nhap.js: đăng nhập xong chuyển về ktl.returnTo (chỉ khi cùng origin) rồi xóa khóa đó; không có thì về index.html như cũ.
+
+Không thêm thư viện. Báo lại file đã đổi. Không commit.
+```
+
+**Tự kiểm tra**: mở `http://localhost:8080`, Console gõ:
+
+```js
+KTL.getUploadConfig().then(console.log)
+KTL.formatBytes(1503238553)   // "1,4 GB"
+```
+
+### FE-2 · Trang đăng: tải tệp
+
+```text
+Đọc social-media/docs/PLAN-dang-tai-file-video.md (mục 1 và 3) rồi làm bước FE-2 trong repo kho-tai-lieu-static: phần tải tệp của dang-tai.html. Tạo assets/js/dang-tai.js (nạp sau api.js). FE-1 đã xong (KTL.uploadFile, KTL.getUploadConfig...). Đọc kỹ dang-tai.html và assets/css/pages/documents.css, dùng lại class có sẵn.
+
+1. Vào trang mà chưa đăng nhập → KTL.requireLogin().
+2. Loại nội dung (Tài liệu / Video): đổi accept của input file, chữ gợi ý định dạng và dung lượng tối đa theo GET /uploads/config (bỏ chữ cứng "50 MB", "2 GB", "720p"). Đổi loại khi đã có tệp → hỏi xác nhận rồi hủy tệp cũ.
+3. Ô kéo thả: bấm chọn và kéo thả đều được; kiểm tra đuôi + dung lượng trước khi tải, sai thì báo lỗi ngay dưới ô.
+   - Tài liệu: 1 tệp chính. Video: 1 video và tối đa 3 tài liệu kèm (thêm một ô kéo thả nhỏ "Tài liệu kèm video", dùng lại style dropzone).
+   - Chọn xong là tải lên ngay bằng KTL.uploadFile. Mỗi tệp một dòng trong .upload-list: icon theo đuôi, tên, dung lượng, "đang tải lên 64% · còn khoảng 2 phút", thanh .progress. Xong thì chuyển sang trạng thái "đã tải lên" (giống dòng PDF mẫu); lỗi thì hiện lỗi + nút Thử lại.
+   - Nút X: đang tải → abort; đã tải xong → KTL.cancelUpload(key); rồi xóa dòng.
+   - Xóa các dòng mẫu cứng trong .upload-list.
+4. Với video: trước khi tải, đọc thời lượng bằng thẻ <video> ẩn (URL.createObjectURL + loadedmetadata) → durationSec; không đọc được thì để null.
+5. Hiện "Đã dùng X / Y" dưới ô kéo thả (GET /uploads/usage).
+6. Đang có tệp tải dở mà rời trang → cảnh báo beforeunload.
+7. Giữ trạng thái trong một object state (loại, tệp chính, tài liệu kèm, durationSec) để FE-3 dùng khi bấm Đăng.
+
+Báo lại file đã đổi. Không commit.
+```
+
+**Tự kiểm tra**: tải 1 PDF (thấy % chạy, xong thì tệp có trong bucket); tải video rồi bấm X giữa chừng; chọn tệp `.exe` hoặc tệp quá lớn → báo lỗi ngay, không gọi API.
+
+### FE-3 · Trang đăng: thông tin và nút Đăng
+
+```text
+Đọc social-media/docs/PLAN-dang-tai-file-video.md (mục 1 và 3) rồi làm bước FE-3 trong repo kho-tai-lieu-static, viết tiếp assets/js/dang-tai.js (FE-2 đã làm phần tải tệp và object state).
+
+1. Bỏ quy trình duyệt khỏi giao diện: nút "Gửi duyệt" → "Đăng"; sửa câu mô tả trang; bỏ ô cảnh báo vàng "Chờ duyệt"; card "Quy trình duyệt" → "Cách đăng" (Tải tệp → Điền thông tin → Đăng); modal "Đã gửi duyệt!" → "Đã đăng!" kèm nút "Xem bài đăng" và "Đăng bài khác". Stepper 4 bước: Chọn loại → Tải tệp lên → Thông tin → Đăng, cập nhật class done / current theo tiến trình.
+2. Thông tin: tiêu đề (tự điền từ tên tệp nếu đang trống), mô tả, môn (đủ danh sách từ config), lớp; loại tài liệu và ô "Có đáp án / lời giải" chỉ hiện khi là tài liệu (thêm ô này nếu HTML chưa có); thẻ (Enter hoặc dấu phẩy để thêm chip, X để xóa, tối đa 10, xóa chip mẫu cứng). Ô "Tài liệu hiển thị kèm video" liệt kê tài liệu kèm vừa tải lên, ẩn khi không có.
+3. Phân quyền: giữ "Tất cả học sinh" (public), "Chỉ mình tôi" (private) và "Cho phép học sinh tải xuống". Ẩn bằng hidden: "Chỉ các lớp được chọn", "Người được cùng chỉnh sửa", "Cho phép hỏi đáp" (chưa có backend).
+4. "Lưu nháp" = đăng với visibility private; "Đăng" = theo lựa chọn. Hai nút bị khóa khi còn tệp đang tải hoặc thiếu tệp / tiêu đề. Gọi POST /posts đúng mục 3.5; tài liệu được chọn ở ô "Tài liệu hiển thị kèm video" đứng đầu mảng attachments.
+   Báo lỗi tiếng Việt dễ hiểu: 401 → mời đăng nhập lại; 413 → vượt dung lượng / hạn mức; 400 → nêu trường sai; 503 → máy chủ đang bận, thử lại sau.
+5. Đăng xong: mở modal, reset form. "Xem bài đăng" → chi-tiet-tai-lieu.html?id=... (tài liệu) hoặc xem-bai-giang.html?id=... (video).
+6. Card "Bài đăng của tôi": GET /posts?mine=1&limit=5. Mỗi dòng có badge "Công khai" / "Chỉ mình tôi", loại + lượt xem + thời gian đăng, link tới trang chi tiết; link "Tất cả" → tai-lieu.html?mine=1. Xóa các dòng mẫu cứng. Đăng xong thì tải lại card này.
+
+Báo lại file đã đổi. Không commit.
+```
+
+**Tự kiểm tra**: đăng 1 tài liệu công khai, 1 video có PDF kèm, 1 bản nháp; cả 3 hiện trong "Bài đăng của tôi" với đúng badge; tải lại trang không lỗi.
+
+### FE-4 · Kho tài liệu
+
+```text
+Đọc social-media/docs/PLAN-dang-tai-file-video.md (mục 1 và 3) rồi làm bước FE-4 trong repo kho-tai-lieu-static: tai-lieu.html dùng dữ liệu thật. Tạo assets/js/tai-lieu.js. Đọc kỹ tai-lieu.html và CSS của trang, dùng lại class có sẵn.
+
+1. Gọi GET /posts?kind=document với bộ lọc của trang: Môn, Lớp, Loại tài liệu, Định dạng (PDF → pdf; DOCX → doc,docx; PPTX → ppt,pptx; thêm "Ảnh" → jpg,jpeg,png,webp nếu hợp giao diện), "Có đáp án / lời giải"; nút "Áp dụng bộ lọc".
+2. Ô tìm kiếm: ngừng gõ 400 ms thì tìm (q). Tab sắp xếp: Mới nhất → newest, Phổ biến nhất → views, Tải nhiều nhất → downloads. Ẩn tab "Đánh giá cao" và bộ lọc "Đang có người xem" (chưa có backend).
+3. Ghi bộ lọc lên URL (?subject=ly&grade=12&q=...) bằng history.replaceState; mở trang có sẵn query thì tick đúng bộ lọc. ?mine=1 → tiêu đề "Bài đăng của tôi" (cần đăng nhập), lấy cả tài liệu lẫn video, bài riêng tư có badge "Chỉ mình tôi"; thẻ video link sang xem-bai-giang.html.
+4. Render bằng <template> dựng từ thẻ .doc-card mẫu: doc-thumb sub-<subject>, nhãn đuôi viết hoa, môn + lớp, tiêu đề, avatar + tên người đăng (KTL.fillAvatar), lượt xem, lượt tải; link chi-tiet-tai-lieu.html?id=... Xóa thẻ mẫu cứng. Ẩn số sao và nhãn "đang xem" (chưa có dữ liệu).
+5. "Tìm thấy N tài liệu", chip bộ lọc đang chọn (X để bỏ, "Xóa tất cả"), phân trang hoặc nút "Xem thêm" theo giao diện sẵn có.
+6. Trạng thái đang tải; lỗi (nút Thử lại); rỗng ("Chưa có tài liệu nào phù hợp" + nút "Đăng tài liệu").
+
+Báo lại file đã đổi. Không commit.
+```
+
+**Tự kiểm tra**: lọc theo môn và lớp; tìm "song co" ra "Sóng cơ"; đổi sắp xếp; F5 vẫn giữ bộ lọc; mở `tai-lieu.html?mine=1`.
+
+### FE-5 · Chi tiết tài liệu
+
+```text
+Đọc social-media/docs/PLAN-dang-tai-file-video.md (mục 1 và 3) rồi làm bước FE-5 trong repo kho-tai-lieu-static: chi-tiet-tai-lieu.html?id=<id> dùng dữ liệu thật. Tạo assets/js/chi-tiet-tai-lieu.js. Đọc kỹ HTML và CSS của trang, dùng lại class có sẵn.
+
+1. GET /posts/:id → điền tiêu đề, môn, lớp, loại, "có đáp án", mô tả, thẻ, người đăng, thời gian đăng (KTL.timeAgo), lượt xem, lượt tải, định dạng, dung lượng. Không có id, id sai hoặc 404 → khối "Không tìm thấy tài liệu" + link về tai-lieu.html.
+2. Xem trước trong khối .viewer: pdf → <iframe>; ảnh → <img>; doc, docx, ppt, pptx, xls, xlsx → <iframe> Office viewer https://view.officeapps.live.com/op/embed.aspx?src=<encodeURIComponent(fileUrl)>. Word / PowerPoint trên 10 MB hoặc Excel trên 5 MB thì thêm dòng "Tệp lớn có thể không xem trước được, hãy tải xuống". Luôn có link "Mở trong tab mới".
+3. Nút "Tải xuống" (đầu trang và card Tải xuống): POST /posts/:id/download rồi chuyển tới url nhận được. canDownload = false → khóa nút, ghi "Người đăng không cho tải xuống".
+4. Đếm lượt xem: POST /posts/:id/view một lần mỗi phiên (đánh dấu trong sessionStorage).
+5. Chủ bài (isOwner): nút "Sửa" (popover form sửa thông tin + quyền xem + cho tải → PATCH, xong thì cập nhật trang) và "Xóa" (confirm → DELETE → về tai-lieu.html?mine=1).
+6. Popover "Chia sẻ & phân quyền" → "Chia sẻ": nút "Sao chép liên kết" (navigator.clipboard) và trạng thái Công khai / Chỉ mình tôi. Ẩn phần cấp quyền theo từng người và khối "người đang xem cùng".
+7. "Tài liệu liên quan": GET /posts?kind=document&subject=<môn>&exclude=<id>&limit=4&sort=views; không có thì ẩn khối.
+8. Đổi document.title theo tiêu đề tài liệu.
+
+Báo lại file đã đổi. Không commit.
+```
+
+**Tự kiểm tra**: xem trước được PDF, DOCX, ảnh; tải xuống ra đúng tên tệp tiếng Việt; tài khoản khác không thấy nút Sửa / Xóa; bài riêng tư mở bằng tài khoản khác → "Không tìm thấy".
+
+### FE-6 · Bài giảng video
+
+```text
+Đọc social-media/docs/PLAN-dang-tai-file-video.md (mục 1 và 3) rồi làm bước FE-6 trong repo kho-tai-lieu-static: bai-giang.html và xem-bai-giang.html?id=<id> dùng dữ liệu thật. Tạo assets/js/bai-giang.js và assets/js/xem-bai-giang.js. Đọc kỹ HTML và CSS hai trang, dùng lại class có sẵn.
+
+Tiến độ xem lưu trong localStorage, khóa "ktl.progress.<id>" = { t: giây đã xem, d: thời lượng, title, subject, updatedAt }.
+
+1. bai-giang.html: GET /posts?kind=video; lọc theo môn bằng tab / chip có sẵn, tìm kiếm, sắp xếp. Thẻ video: ảnh bìa thumbnailUrl (không có thì nền màu sub-<subject>), badge thời lượng, thanh đã xem (từ localStorage), tiêu đề, người đăng, lượt xem; link xem-bai-giang.html?id=... Khu "Tiếp tục xem" = các video xem dở (5% < t/d < 95%) trong localStorage, mới nhất trước; không có thì ẩn. Trạng thái đang tải / lỗi / rỗng như FE-4.
+2. xem-bai-giang.html:
+   - Thay trình phát giả bằng <video controls preload="metadata" playsinline>, src = fileUrl, poster = thumbnailUrl. Thanh điều khiển giả trong HTML: giữ nút "Tài liệu", ẩn phần còn lại.
+   - Nhớ phút đã xem: lưu mỗi 5 giây, khi pause và khi rời trang. Mở lại thì tua tới chỗ cũ, hiện "Đang xem tiếp từ 12:34" kèm nút "Xem từ đầu". Xem quá 95% thì lưu là đã xem xong.
+   - URL video có hạn 6 giờ: khi <video> báo lỗi, gọi lại GET /posts/:id lấy fileUrl mới rồi tua về chỗ cũ (thử 1 lần).
+   - Tài liệu kèm: nút "Tài liệu" mở popover #pip-doc với <iframe> tài liệu kèm đầu tiên (nhiều tài liệu thì có chỗ chọn; xem trước theo luật của FE-5); không có tài liệu kèm thì ẩn nút. Có nút tải tài liệu kèm nếu canDownload (POST /posts/:id/download?attachment=<i>).
+   - Thông tin bài: tiêu đề, mô tả, môn, người đăng, ngày đăng, lượt xem; đếm lượt xem 1 lần mỗi phiên; nút tải video nếu canDownload; chủ bài có Sửa / Xóa như FE-5.
+   - Danh sách bên phải: video cùng môn (exclude id hiện tại, limit 8), đánh dấu đang xem / đã xem từ localStorage.
+   - Ẩn các khối dữ liệu giả chưa có backend (chương, ghi chú, hỏi đáp...).
+
+Báo lại file đã đổi. Không commit.
+```
+
+**Tự kiểm tra**: xem video tới phút 1:00, đóng tab, mở lại → xem tiếp từ 1:00; "Tiếp tục xem" ở `bai-giang.html` có video đó; nút "Tài liệu" mở PDF kèm; tua tới giữa video vẫn phát được.
+
+### FE-7 · Hoàn thiện và deploy
+
+```text
+Đọc social-media/docs/PLAN-dang-tai-file-video.md (mục 1 và 3) rồi làm bước FE-7 trong repo kho-tai-lieu-static.
+
+1. README.md: cập nhật mục "Kết nối backend" (bảng chức năng mới: đăng tài liệu / video, kho tài liệu, chi tiết, bài giảng, xem bài giảng; header X-App-Name; tệp lưu ở kho R2/B2 riêng; link docs/public-api.md của social-media). Bỏ câu "API này không cần database". Ở mục "Những gì cần JavaScript / backend khi làm thật", bỏ "tải tệp lên" khỏi danh sách dữ liệu giả và ghi rõ những phần vẫn còn giả.
+2. Menu người dùng ở mọi trang: "Đăng tài liệu mới" → dang-tai.html, "Bài đăng của tôi" → tai-lieu.html?mine=1.
+3. Rà toàn bộ JS mới (api.js, dang-tai.js, tai-lieu.js, chi-tiet-tai-lieu.js, bai-giang.js, xem-bai-giang.js): không dùng innerHTML với dữ liệu từ API; lỗi mạng nào cũng có thông báo; token hết hạn được xử lý; dùng được trên điện thoại (chọn tệp, phát video); không còn console.log thừa.
+
+Báo lại danh sách vấn đề đã sửa. Không commit.
+```
+
+**Tự kiểm tra**: push cả 2 repo, chạy lại toàn bộ luồng trên bản thật `https://kho-tai-lieu-static.vercel.app`.
+
+---
+
+## 7. Mở rộng (tùy chọn)
+
+Mỗi bước độc lập, làm sau FE-7, thứ tự nào cũng được. Bước nào thêm trường hoặc endpoint thì AI tự cập nhật mục 3 của file này và `docs/public-api.md`.
+
+### MR-1 · Ảnh bìa video tự động
+
+```text
+Đọc social-media/docs/PLAN-dang-tai-file-video.md (mục 1 và 3) rồi làm bước MR-1 trong repo kho-tai-lieu-static (backend đã nhận thumbnail từ BE-3).
+Ở dang-tai.html: khi chọn video, dùng <video> + <canvas> chụp một khung hình ở 10% thời lượng (tối đa giây thứ 30) từ tệp trong máy, xuất JPEG rộng tối đa 1280 px và dưới 2 MB, tải lên với purpose "thumbnail", gửi kèm khi đăng (thumbnail: { key }). Hiện ảnh xem trước với nút "Chụp khung khác" (thời điểm ngẫu nhiên) và "Tải ảnh bìa từ máy". Không chụp được (trình duyệt không đọc được định dạng video) thì bỏ qua, không báo lỗi.
+Báo lại file đã đổi. Không commit.
+```
+
+### MR-2 · Video bằng link YouTube
+
+```text
+Đọc social-media/docs/PLAN-dang-tai-file-video.md (mục 1 và 3) rồi làm bước MR-2 ở backend social-media (phần public) và frontend kho-tai-lieu-static. Mục tiêu: bài giảng dài có thể dán link YouTube thay vì tải file, không tốn dung lượng kho.
+Backend: thêm vào publicPosts trường source ("upload" | "youtube", mặc định "upload") và youtubeId. POST/PATCH /posts nhận youtubeUrl (chấp nhận youtu.be/<id>, youtube.com/watch?v=<id>, /shorts/<id>, /embed/<id>; id 11 ký tự), khi đó không cần file. thumbnailUrl mặc định https://i.ytimg.com/vi/<id>/hqdefault.jpg; chi tiết trả thêm embedUrl https://www.youtube-nocookie.com/embed/<id>. Tải xuống video YouTube → 400.
+Frontend: dang-tai.html (loại Video) có lựa chọn "Tải file video" / "Dán link YouTube"; xem-bai-giang.html phát bằng <iframe> embedUrl khi source = youtube (không lưu tiến độ xem với video YouTube).
+Cập nhật mục 3.3, 3.5 của PLAN và docs/public-api.md. Chạy npx tsc --noEmit -p tsconfig.json trong social-media. Báo lại file đã đổi. Không commit.
+```
+
+### MR-3 · Trang chủ và bộ lọc dùng số liệu thật
+
+```text
+Đọc social-media/docs/PLAN-dang-tai-file-video.md (mục 1 và 3) rồi làm bước MR-3 ở backend social-media (phần public) và frontend kho-tai-lieu-static.
+Backend: GET /v1/public/posts/stats (requireApp, requireDatabase; khai báo trước route /:id) trả { totals: { documents, videos }, bySubject: { <môn>: số bài } }, chỉ tính bài public chưa xóa, dùng aggregate.
+Frontend:
+- tai-lieu.html: số cạnh từng môn ở bộ lọc lấy từ bySubject.
+- index.html: "Tài liệu nổi bật" = GET /posts?kind=document&sort=views&limit=4; "Bài giảng mới" = GET /posts?kind=video&limit=4; "Tiếp tục học" = video xem dở trong localStorage (ktl.progress.*). Khối nào không có dữ liệu thì ẩn, giữ nguyên các khối khác.
+Cập nhật mục 3.5 của PLAN và docs/public-api.md. Chạy npx tsc --noEmit -p tsconfig.json. Báo lại file đã đổi. Không commit.
+```
+
+### MR-4 · Trang cá nhân
+
+```text
+Đọc social-media/docs/PLAN-dang-tai-file-video.md (mục 1 và 3) rồi làm bước MR-4 trong repo kho-tai-lieu-static (không cần sửa backend).
+ca-nhan.html dùng dữ liệu thật: thông tin tài khoản Google (KTL.getUser); dung lượng đã dùng / hạn mức (GET /uploads/usage, có thanh tiến độ); tab "Bài đăng của tôi" (GET /posts?mine=1, lọc tài liệu / video, nút đổi nhanh Công khai ↔ Chỉ mình tôi bằng PATCH, nút Xóa có xác nhận); tab "Lịch sử xem" (từ localStorage ktl.progress.*, có nút xóa lịch sử). Chưa đăng nhập → KTL.requireLogin(). Ẩn các khối dữ liệu giả còn lại.
+Tạo assets/js/ca-nhan.js. Báo lại file đã đổi. Không commit.
+```
+
+### MR-5 · Bình luận, hỏi đáp
+
+```text
+Đọc social-media/docs/PLAN-dang-tai-file-video.md (mục 1 và 3) rồi làm bước MR-5 ở backend social-media (phần public) và frontend kho-tai-lieu-static.
+Backend: collection publicComments (models/publicComment.model.ts): app, postId, parentId (null hoặc id bình luận gốc, chỉ 1 cấp trả lời), content 1–2000 ký tự, owner { id, email, name, picture }, deleted, timestamps. publicPosts thêm allowComments (mặc định true, sửa được qua POST/PATCH).
+- GET /v1/public/posts/:id/comments?page= (optionalUser): 20 bình luận gốc mới nhất mỗi trang, kèm trả lời; không trả email, owner.id; có isMine, isPostOwner.
+- POST /v1/public/posts/:id/comments (requireUser, rateLimit 10 lần/phút): bài phải xem được và allowComments = true.
+- DELETE /v1/public/comments/:commentId (requireUser): người viết hoặc chủ bài được xóa (xóa mềm).
+Frontend: khối hỏi đáp ở chi-tiet-tai-lieu.html và xem-bai-giang.html (thay dữ liệu giả); hiện lại ô "Cho phép hỏi đáp" ở dang-tai.html.
+Cập nhật mục 3.3, 3.5 của PLAN và docs/public-api.md. Chạy npx tsc --noEmit -p tsconfig.json. Báo lại file đã đổi. Không commit.
+```
+
+### MR-6 · Đánh giá sao
+
+```text
+Đọc social-media/docs/PLAN-dang-tai-file-video.md (mục 1 và 3) rồi làm bước MR-6 ở backend social-media (phần public) và frontend kho-tai-lieu-static.
+Backend: collection publicRatings (app, postId, userId, value 1–5; unique theo postId + userId). PUT /v1/public/posts/:id/rating (requireUser, body { value }): tạo hoặc sửa đánh giá của mình, rồi tính lại stats.ratingAvg (làm tròn 1 chữ số) và stats.ratingCount của bài. Chi tiết bài trả thêm myRating khi có token. GET /posts thêm sort=rating.
+Frontend: chọn sao ở chi tiết tài liệu và trang xem bài giảng; hiện lại số sao trên thẻ ở tai-lieu.html và tab "Đánh giá cao".
+Cập nhật mục 3.3, 3.5 của PLAN và docs/public-api.md. Chạy npx tsc --noEmit -p tsconfig.json. Báo lại file đã đổi. Không commit.
+```
+
+### MR-7 · Tự dọn tệp đã tải lên nhưng không đăng
+
+```text
+Đọc social-media/docs/PLAN-dang-tai-file-video.md (mục 1 và 3) rồi làm bước MR-7 trong repo social-media.
+Tệp trong publicUploads ở trạng thái pending quá 24 giờ là tệp người dùng tải lên rồi bỏ (đóng tab, không bấm Đăng). Làm:
+1. GET /v1/public/cron/cleanup: chỉ chạy khi header Authorization = "Bearer <CRON_SECRET>" (biến môi trường mới). Xóa tối đa 200 tệp pending quá 24 giờ trong kho, đặt status deleted, trả số tệp đã dọn.
+2. Lịch chạy mỗi ngày bằng Vercel Cron trong vercel.json. Kiểm tra cron có chạy được với cấu hình "builds" hiện tại không; nếu không, ghi hướng dẫn dùng dịch vụ cron ngoài (vd cron-job.org) trong docs/public-api.md.
+3. Khi một người xin URL tải lên, dọn luôn tệp pending quá 24 giờ của chính người đó (không chờ cron).
+Cập nhật mục 3.5, 3.7 của PLAN và docs/public-api.md. Chạy npx tsc --noEmit -p tsconfig.json. Báo lại file đã đổi. Không commit.
+```
+
+### MR-8 · Tải video rất lớn theo từng phần
+
+```text
+Đọc social-media/docs/PLAN-dang-tai-file-video.md (mục 1 và 3) rồi làm bước MR-8 ở backend social-media (phần public) và frontend kho-tai-lieu-static. Chỉ làm khi hay gặp lỗi tải video lớn (mạng chập chờn làm hỏng cả lần tải).
+Backend (S3 multipart, R2 và B2 đều hỗ trợ):
+- POST /v1/public/uploads/multipart/start: kiểm tra như /sign nhưng tạo multipart upload, trả { key, uploadId, partSize } (partSize 10 MB).
+- POST /v1/public/uploads/multipart/sign-part: { key, uploadId, partNumber } → URL PUT cho phần đó.
+- POST /v1/public/uploads/multipart/complete: { key, uploadId, parts: [{ partNumber, etag }] }.
+- POST /v1/public/uploads/multipart/abort: { key, uploadId }.
+Bước nào cũng kiểm tra key thuộc đúng app và đúng người.
+Frontend: KTL.uploadFile tự dùng multipart cho tệp trên 100 MB: tải tối đa 3 phần song song, mỗi phần thử lại tối đa 3 lần, % tiến độ cộng dồn, bấm X thì abort. Đọc ETag từ header phản hồi (CORS của bucket đã cho đọc ETag ở Bước 0).
+Cập nhật mục 3.4, 3.5 của PLAN và docs/public-api.md. Chạy npx tsc --noEmit -p tsconfig.json. Báo lại file đã đổi. Không commit.
+```
+
+---
+
+## 8. Prompt dùng chung
+
+**Khi một bước bị lỗi**
+
+```text
+Bước <mã bước, vd BE-3> trong social-media/docs/PLAN-dang-tai-file-video.md đang lỗi:
+<dán thông báo lỗi / log / lệnh curl và kết quả>
+Tìm nguyên nhân gốc rồi sửa trong phạm vi bước đó, không làm thêm việc khác. Sửa xong cho tôi lệnh để kiểm tra lại. Không commit.
+```
+
+**Rà soát toàn bộ trước khi bàn giao**
+
+```text
+Rà soát toàn bộ tính năng đăng tài liệu & video theo social-media/docs/PLAN-dang-tai-file-video.md, gồm phần public của social-media và kho-tai-lieu-static. Kiểm tra:
+1. Dữ liệu của app này có lộ sang app khác không (đổi X-App-Name).
+2. Có xem, sửa, xóa được bài riêng tư hoặc bài của người khác không.
+3. Có đăng được bằng key giả, key của người khác, hoặc tệp vượt giới hạn không.
+4. Có lộ email, owner.id, key tệp, khóa bí mật ra API hay frontend không.
+5. XSS ở frontend (dữ liệu người dùng đưa vào trang).
+6. Khi MongoDB tắt hoặc kho chưa cấu hình: API trả 503 rõ ràng; AI chat và đăng nhập Google vẫn chạy.
+7. Code lệch với mục 3 của PLAN hoặc docs/public-api.md.
+Liệt kê vấn đề theo mức độ nghiêm trọng, sửa các lỗi nghiêm trọng, phần còn lại hỏi tôi trước. Không commit.
+```
+
+## 9. Thêm một khách hàng (frontend) mới
+
+1. Đặt tên app (chữ thường, gạch ngang, vd `nhom-2`), thêm vào `PUBLIC_APPS` trên Vercel.
+2. Thêm domain của frontend vào `PUBLIC_REDIRECT_ORIGINS` (để đăng nhập Google) và vào CORS của bucket.
+3. Frontend gửi header `X-App-Name: <tên-app>`. Có thể copy `assets/js/api.js` của kho-tai-lieu-static rồi đổi `APP_NAME`. Dữ liệu tự tách riêng, không cần sửa backend.
+
+## 10. Lưu ý và rủi ro
+
+- **Chi phí:** kho miễn phí 10 GB. Vượt mức thì R2 tự tính tiền (rẻ); B2 chưa thêm thẻ thì ngừng nhận tệp. Theo dõi dung lượng trong dashboard, chỉnh `PUBLIC_UPLOAD_QUOTA_MB` khi cần.
+- **Không có duyệt bài:** ai đăng nhập Google cũng đăng được. Khi mở cho nhiều người, nên khai `PUBLIC_UPLOAD_ALLOWED_EMAILS`.
+- **Video:** nên xuất MP4 H.264; video HEVC quay từ iPhone có thể không phát được trên một số máy. Kho chỉ lưu và phát lại tệp gốc, không tự nén hay tạo nhiều độ phân giải; cần những việc đó thì cân nhắc dịch vụ video riêng (Cloudflare Stream, Bunny Stream).
+- **Link tệp có hạn** (xem 6 giờ, tải 10 phút). Muốn chia sẻ thì gửi link trang chi tiết, không gửi link tệp.
+- **Xem trước Word / PowerPoint** dùng Office viewer của Microsoft, nghĩa là link tệp (có hạn) được gửi cho Microsoft, kể cả tài liệu "Chỉ mình tôi".
+- **Tệp bị bỏ dở:** người dùng tải tệp lên rồi đóng tab thì tệp vẫn nằm trong kho và vẫn tính vào hạn mức của họ, cho tới khi làm MR-7.
+- **Giới hạn số lần gọi** đếm riêng trên từng instance Vercel như API hiện có, chỉ chặn được spam đơn giản.
+- **MongoDB tạm dừng:** phần tài liệu & video trả 503; AI chat và đăng nhập Google vẫn chạy.
