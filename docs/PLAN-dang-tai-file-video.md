@@ -1,19 +1,27 @@
 # PLAN · Đăng tải tài liệu & video cho khách hàng (API public)
 
-Cập nhật: 18/12/2026 · Backend: `social-media` (phần `/v1/public`) · Khách hàng đầu tiên: `kho-tai-lieu-static`
+Cập nhật: 19/12/2026 · Backend: `social-media` (phần `/v1/public`) · Khách hàng đầu tiên: `kho-tai-lieu-static` · Kho file: Backblaze B2
 
 ## Cách dùng file này
 
-1. Mở AI (Claude Code) ở thư mục `Downloads/test`, nơi chứa cả `social-media/` và `kho-tai-lieu-static/`.
+1. Mở AI (Claude Code) ở thư mục `D:\INFORMATION\Projects\test`, nơi chứa cả `social-media/` và `kho-tai-lieu-static/`.
 2. Làm lần lượt theo bảng **Tiến độ**. Mỗi bước: copy nguyên khối prompt → dán cho AI → đợi AI làm xong → chạy phần **Tự kiểm tra** → tích ô tiến độ → tự commit.
 3. Nên mở cuộc trò chuyện mới cho mỗi bước. Prompt nào cũng bảo AI đọc mục 1 và 3 của file này, nên AI vẫn đủ bối cảnh.
 4. Muốn đổi thiết kế (tên trường, giới hạn, endpoint...), sửa mục 3 trước rồi mới prompt tiếp, để các bước sau làm theo bản mới.
 5. Commit trong `social-media` sẽ chạy hook pre-commit (kiểm tra kiểu, build `dist/`) nên hơi lâu, đó là bình thường.
+6. Máy Windows: chạy các lệnh **Tự kiểm tra** trong terminal **Git Bash**, không dùng PowerShell (xem 0.5).
 
 ## Tiến độ
 
-- [ ] **Bước 0** · Tạo kho lưu file, kiểm tra MongoDB, khai báo biến môi trường *(bạn tự làm)*
-- [ ] **BE-1** · Nền móng: cấu hình, nhận diện app, chờ DB, kết nối kho file
+- **Bước 0** · Chuẩn bị *(bạn tự làm, xem mục 4)*. Rà lại ngày 19/12:
+  - [x] Bucket B2 `kho-tai-lieu-static` và application key; 5 biến `PUBLIC_STORAGE_*` trong `.env` máy này và trong `.env.example`
+  - [x] Nhánh `feature/public-upload` trên GitHub ở cả 2 repo (máy này: `social-media` đã chuyển sang nhánh)
+  - [x] Bucket đang Private (BE-1 kiểm tra 19/12: đọc không kèm key → 401); CORS đã đặt bằng key trong `.env`
+  - [ ] Caps & Alerts; Lifecycle "Keep only the last version of the file" (0.1)
+  - [x] MongoDB chạy, thấy `Connect success.` (0.2, thấy lúc chạy thử BE-1 ngày 19/12)
+  - [ ] 5 biến `PUBLIC_STORAGE_*` trên Vercel (0.3)
+  - [ ] `kho-tai-lieu-static` chuyển sang nhánh (0.4); cài `jq`; để sẵn `test.pdf`, `test.mp4` (0.5)
+- [x] **BE-1** · Nền móng: cấu hình, nhận diện app, chờ DB, kết nối kho B2, đặt CORS, kiểm chứng B2
 - [ ] **BE-2** · Xin URL tải lên, hủy tệp, xem dung lượng đã dùng
 - [ ] **BE-3** · Tạo bài đăng
 - [ ] **BE-4** · Danh sách và chi tiết
@@ -45,29 +53,34 @@ Cập nhật: 18/12/2026 · Backend: `social-media` (phần `/v1/public`) · Kh�
 | Dùng chung cơ sở dữ liệu | API public ghi vào **cùng MongoDB với social-media** (`DATABASE_URL`), trong 2 collection mới: `publicPosts` (bài đăng) và `publicUploads` (tệp đã tải lên). Không đọc, không ghi collection cũ của social-media. |
 | Tách dữ liệu giữa các khách hàng | Mỗi frontend có một **tên app** dễ đọc, gửi trong header `X-App-Name`. Frontend hiện tại: `kho-tai-lieu-static`. Mỗi app chỉ thấy dữ liệu của mình. |
 | Người đăng | Tài khoản Google đăng nhập qua API public (token đã có sẵn). Không dùng bảng `users` của social-media. |
-| Nơi lưu file | Social-media **giữ Cloudinary**. File của khách hàng lưu ở **kho riêng chuẩn S3**: khuyên dùng **Cloudflare R2**; không có thẻ thanh toán quốc tế thì dùng **Backblaze B2**. Hai nơi dùng chung code, chỉ khác biến môi trường (xem mục 2). |
+| Nơi lưu file | Social-media **giữ Cloudinary**. File của khách hàng lưu ở **Backblaze B2**: bucket private `kho-tai-lieu-static`, gọi qua API chuẩn S3 (xem mục 2). Tài khoản B2 chưa thêm thẻ nên giới hạn dung lượng giữ trong mức miễn phí. |
 | Cách tải lên | Trình duyệt **đẩy file thẳng lên kho** bằng URL đã ký sẵn (presigned URL). File không đi qua Vercel, vì Vercel mặc định chỉ nhận tối đa 4,5 MB mỗi request. |
 | Duyệt bài | **Không có.** Bấm "Đăng" là hiện ngay; "Lưu nháp" = chỉ mình tôi thấy. |
 | Ai được đăng | Mọi tài khoản Google đã đăng nhập. Muốn giới hạn thì khai `PUBLIC_UPLOAD_ALLOWED_EMAILS`. |
 | Vị trí code backend | Chỉ thêm file trong các thư mục `public` (`routes/`, `controllers/`, `services/`, `validates/`, `middlewares/`). File buộc phải nằm ở thư mục dùng chung (`models/`, `interfaces/`, `enums/`, `helpers/`, `configs/`) thì đặt tên có tiền tố `public`, giống `utils/publicToken.util.ts` và `helpers/publicRedirect.helper.ts` hiện có. Không sửa code admin, client. |
 | Giao diện | Nối `kho-tai-lieu-static` với API thật, giữ nguyên HTML/CSS đang có. Phần nào chưa có backend thì ẩn đi, không xóa. |
 
-## 2. Nơi lưu file cho khách hàng
+## 2. Nơi lưu file: Backblaze B2
 
-Không có dịch vụ đáng tin nào **miễn phí mà không giới hạn**. Hai lựa chọn dưới đây miễn phí 10 GB, vượt mức thì tính tiền theo dung lượng thực dùng và rất rẻ. Code viết theo chuẩn S3, nên sau này đổi sang AWS S3, Wasabi hay MinIO cũng chỉ cần đổi biến môi trường.
+Đã chọn **Backblaze B2** (đăng ký không cần thẻ). Bucket `kho-tai-lieu-static`, vùng `us-west-004`, private, dùng chung cho mọi app (key luôn bắt đầu bằng `<app>/`). Backend gọi B2 qua **API chuẩn S3** (`@aws-sdk/client-s3`).
 
-| | Cloudinary Free (social-media đang dùng) | **Cloudflare R2** (khuyên dùng) | **Backblaze B2** (thay thế) | YouTube |
-|---|---|---|---|---|
-| Miễn phí | 25 credit/tháng; 1 credit = 1 GB lưu trữ, hoặc 1 GB băng thông, hoặc 1.000 lần xử lý ảnh | 10 GB lưu trữ, 1 triệu lượt ghi, 10 triệu lượt đọc mỗi tháng | 10 GB lưu trữ | Không giới hạn |
-| Tải về, xem video | Trừ vào credit | **Miễn phí, không giới hạn** | Miễn phí tới 3 lần dung lượng đang lưu, vượt thì 0,01 USD/GB | Miễn phí |
-| Vượt mức | Lên gói trả phí | ≈ 0,015 USD/GB/tháng (lưu 100 GB ≈ 1,35 USD/tháng) | ≈ 7 USD/TB/tháng | – |
-| Cỡ tối đa 1 file | Tài liệu 10 MB, video 100 MB | 5 GiB mỗi lần tải (tải theo từng phần thì tới ~5 TiB) | 5 GB mỗi lần tải (tải theo từng phần thì tới 10 TB) | – |
-| Lưu được | Ảnh, video, tài liệu | Mọi loại file | Mọi loại file | **Chỉ video** |
-| Đăng ký | – | Khi kích hoạt R2, Cloudflare có thể đòi thêm thẻ hoặc PayPal (không trừ tiền nếu dùng trong mức miễn phí) | **Không cần thẻ** | Phải cấp quyền kênh YouTube; upload qua API bị giới hạn quota |
+| Backblaze B2 (số liệu tháng 12/2026) | |
+|---|---|
+| Lưu trữ | 10 GB đầu miễn phí, sau đó 6,95 USD/TB/tháng |
+| Tải xuống, xem video | Miễn phí tới **3 lần dung lượng lưu trung bình trong tháng**, vượt thì 0,01 USD/GB |
+| Lời gọi API (tải lên, HEAD, GET, xóa) | Miễn phí |
+| Cỡ tối đa 1 lần PUT | 5 GB (tải theo từng phần thì tới 10 TB) |
+| Không hỗ trợ | Tải lên bằng `POST` có policy (presigned POST), ACL, tag. Vì vậy dùng presigned **PUT** |
+| CORS | Đặt được qua S3 API (`PutBucketCors`). Giao diện web chỉ có vài lựa chọn chia sẻ sẵn, không đủ cho trình duyệt tải lên |
 
-**Vì sao chọn R2:** video tốn băng thông nhất, và R2 không tính tiền băng thông tải về. YouTube vẫn dùng được cho bài giảng dài, nhưng làm theo kiểu "dán link" (bước MR-2) thay vì upload qua API.
+Hệ quả cho thiết kế:
 
-Nguồn: [R2 pricing](https://developers.cloudflare.com/r2/pricing), [R2 limits](https://developers.cloudflare.com/r2/platform/limits), [R2 presigned URLs](https://developers.cloudflare.com/r2/api/s3/presigned-urls/), [R2 CORS](https://developers.cloudflare.com/r2/buckets/cors), [B2 pricing](https://www.backblaze.com/cloud-storage/pricing), [Cloudinary pricing](https://cloudinary.com/pricing), [Vercel payload limit](https://vercel.com/docs/errors/FUNCTION_PAYLOAD_TOO_LARGE).
+- Giới hạn mặc định ở mục 3.4 giữ **cả kho dưới 10 GB**.
+- Lượng tải xuống miễn phí tỉ lệ với dung lượng đang lưu: lưu 5 GB thì mỗi tháng được khoảng 15 GB tải xuống, cỡ 30 lượt xem trọn một video 500 MB. Bài giảng dài, nhiều người xem nên dùng link YouTube (bước MR-2).
+- Tài liệu GetObject của B2 **không liệt kê** tham số `response-content-disposition` (dùng để tải xuống đúng tên tệp gốc), nên BE-1 phải thử trên bucket thật; có phương án dự phòng ở mục 3.4.
+- Code viết theo chuẩn S3: sau này đổi sang Cloudflare R2 (tải xuống miễn phí không giới hạn), AWS S3... chỉ cần đổi 5 biến `PUBLIC_STORAGE_*` và đặt lại CORS.
+
+Nguồn: [B2 pricing](https://www.backblaze.com/cloud-storage/pricing), [B2 transaction pricing](https://www.backblaze.com/cloud-storage/transaction-pricing), [B2 caps & alerts](https://www.backblaze.com/docs/cloud-storage-data-caps-and-alerts), [B2 S3-compatible API](https://www.backblaze.com/docs/cloud-storage-s3-compatible-api), [B2 CORS rules](https://www.backblaze.com/docs/cloud-storage-cross-origin-resource-sharing-rules), [B2 S3 GetObject](https://www.backblaze.com/apidocs/s3-get-object), [Vercel payload limit](https://vercel.com/docs/errors/FUNCTION_PAYLOAD_TOO_LARGE).
 
 ---
 
@@ -79,7 +92,7 @@ Nguồn: [R2 pricing](https://developers.cloudflare.com/r2/pricing), [R2 limits]
 1. Trình duyệt → POST /v1/public/uploads/sign { purpose, fileName, size }
    Backend     → kiểm tra đăng nhập, định dạng, dung lượng, hạn mức; ghi publicUploads (pending)
                ← { key, uploadUrl, headers }
-2. Trình duyệt → PUT uploadUrl: gửi thẳng tới kho R2/B2, có thanh %
+2. Trình duyệt → PUT uploadUrl: gửi thẳng tới kho B2, có thanh %
 3. Trình duyệt → POST /v1/public/posts { title, ..., file: { key, name } }
    Backend     → HEAD key trên kho (có thật không, đúng cỡ không) → lưu publicPosts, đánh dấu tệp "used"
 4. Trình duyệt → GET /v1/public/posts, GET /v1/public/posts/:id
@@ -112,6 +125,7 @@ Nguồn: [R2 pricing](https://developers.cloudflare.com/r2/pricing), [R2 limits]
 | `createdAt`, `updatedAt` | date | `timestamps: true` |
 
 Dung lượng đã dùng của một người = tổng `size` các tệp `pending` + `used` của người đó trong app.
+Dung lượng đã dùng của cả kho = tổng `size` các tệp `pending` + `used` của **mọi app** (mọi app dùng chung một bucket). Thêm index `{ status: 1 }` cho phép cộng này.
 
 **`publicPosts`**: bài đăng tài liệu hoặc video (model `models/publicPost.model.ts`)
 
@@ -146,24 +160,49 @@ Nhãn tiếng Việt (đặt trong `configs/publicUpload.config.ts`, trả cho f
 - Loại tài liệu: `de-thi` Đề thi thử · `chuyen-de` Chuyên đề · `ly-thuyet` Tóm tắt lý thuyết · `so-do-tu-duy` Sơ đồ tư duy · `khac` Khác
 - Lớp: 10, 11, 12
 
-### 3.4 Lưu file
+### 3.4 Lưu file (Backblaze B2)
 
-- Key: `<app>/<ownerId>/<purpose>/<yyyyMMdd>-<8 ký tự ngẫu nhiên>-<tên-tệp-bỏ-dấu>.<đuôi>`
-  Ví dụ: `kho-tai-lieu-static/1093.../video/20261218-a1b2c3d4-song-co-giao-thoa-song.mp4`
-- Định dạng và dung lượng:
+- Key: `<app>/<purpose>/<yyyyMMdd>-<10 ký tự ngẫu nhiên>/<tên-tệp-bỏ-dấu>.<đuôi>`
+  Ví dụ: `kho-tai-lieu-static/video/20261219-a1b2c3d4e5/song-co-giao-thoa-song.mp4`
+  - Không đưa `owner.id` vào key: key nằm trong URL đã ký mà người xem thấy được. Quyền với tệp luôn kiểm tra qua `publicUploads` (app + `ownerId` + `status`), không dựa vào việc giấu key.
+  - Tên tệp đứng cuối key: khi B2 không gửi `Content-Disposition`, trình duyệt vẫn lưu tệp với tên dễ đọc (không dấu).
+  - Bỏ dấu bằng `storageService.toAsciiFileName` (BE-1, `services/public/storage.service.ts`): **tách đuôi trước rồi mới slug phần tên**, vì slug xóa luôn dấu chấm (`"Đề thi thử – Sóng cơ (bản 2).pdf"` → `"de-thi-thu-song-co-ban-2.pdf"`); cắt tên còn tối đa 60 ký tự; tên không còn chữ nào thì dùng `tep`. Hàm gọi thư viện `slug` với `fallback: false`, vì `utils/slug.util.ts` đổi tên không có chữ cái (`"!!!"`, `"日本語"`) thành chuỗi base64 khó đọc.
+- Định dạng và dung lượng (mặc định theo gói miễn phí của B2):
 
 | purpose | Đuôi cho phép | Tối đa mặc định | Đổi bằng biến |
 |---|---|---|---|
 | `document`, `attachment` | pdf, doc, docx, ppt, pptx, xls, xlsx, jpg, jpeg, png, webp | 50 MB | `PUBLIC_UPLOAD_MAX_DOCUMENT_MB` |
-| `video` | mp4, webm | 2048 MB | `PUBLIC_UPLOAD_MAX_VIDEO_MB` |
+| `video` | mp4, webm | 500 MB | `PUBLIC_UPLOAD_MAX_VIDEO_MB` |
 | `thumbnail` | jpg, jpeg, png, webp | 2 MB | – |
 
-- **Content-Type do server quyết** theo đuôi tệp (không tin trình duyệt) và được ký vào URL. Trình duyệt phải gửi đúng header `Content-Type` server trả về, sai thì kho trả 403. Nếu SDK hỗ trợ, ký thêm `Content-Length` để kho từ chối tệp khác dung lượng đã khai.
-- Hạn mức mỗi người mỗi app: `PUBLIC_UPLOAD_QUOTA_MB` (mặc định 5120; `0` = không giới hạn).
+- **Content-Type do server quyết** theo đuôi tệp (không tin trình duyệt) và được ký vào URL. Trình duyệt phải gửi đúng header `Content-Type` server trả về, sai thì kho trả 403. Ký thêm `Content-Length` để kho từ chối tệp khác dung lượng đã khai (B2 có chặn thật không: xem bảng kiểm chứng cuối mục này).
+- Hạn mức mỗi người mỗi app: `PUBLIC_UPLOAD_QUOTA_MB` (mặc định 1024; `0` = không giới hạn).
+- Hạn mức tổng của cả kho: `PUBLIC_UPLOAD_TOTAL_QUOTA_MB` (mặc định 9216 = 9 GB, chừa 1 GB dưới mức miễn phí 10 GB; `0` = không giới hạn). Vượt → `413 Storage is full, please contact the administrator`.
 - Chỉ cho một số email đăng (nếu khai): `PUBLIC_UPLOAD_ALLOWED_EMAILS`, ví dụ `a@gmail.com,@truong.edu.vn` (mục bắt đầu bằng `@` = cả tên miền). Để trống = ai đăng nhập cũng được.
 - Thời hạn URL ký: tải lên (PUT) 2 giờ; xem / phát (GET, `inline`) 6 giờ; tải xuống (GET, `attachment` kèm tên tệp gốc) 10 phút.
 - Khi tạo bài, server gọi HEAD cho từng key: tệp phải tồn tại, thuộc đúng app và đúng người (`publicUploads` đang `pending`), dung lượng thật không vượt giới hạn. Sai thì xóa tệp và trả 400.
-- Kho chưa khai biến môi trường → các endpoint cần kho trả `503 File storage is not configured`.
+- Kho chưa khai biến môi trường → các endpoint cần kho trả `503 File storage is not configured` (`storage.service` ném `PublicStorageNotConfiguredError`).
+- **Xóa tệp:** B2 giữ mọi phiên bản của một key. `DeleteObject` không kèm `VersionId` chỉ "ẩn" tệp, dữ liệu vẫn tính vào dung lượng; PUT lại cùng URL ký (trong 2 giờ) cũng tạo thêm phiên bản. Vì vậy luôn xóa bằng `storageService.deleteObjects(keys)`: hàm này xóa hẳn mọi phiên bản của từng key, không ném lỗi mà trả `{ deleted, failed }`. Đặt Lifecycle "Keep only the last version of the file" (0.1) để B2 tự xóa bản cũ bị ghi đè.
+- Đặc thù B2: không gửi `x-amz-acl`, `x-amz-tagging` (B2 không hỗ trợ). Bản SDK mới tự thêm checksum CRC32 vào request và URL ký, làm trình duyệt tải lên thất bại: tạo `S3Client` với `requestChecksumCalculation` và `responseChecksumValidation` = `"WHEN_REQUIRED"`; URL ký ra không được chứa `x-amz-checksum-*` hay `x-amz-sdk-checksum-algorithm`.
+
+**Tải xuống đúng tên tệp gốc.** URL tải xuống ký kèm `response-content-disposition` = `attachment; filename="<tên không dấu>"; filename*=UTF-8''<tên gốc đã mã hóa>`. Tài liệu B2 không liệt kê tham số này, nên làm theo kết quả kiểm chứng ở BE-1:
+
+- B2 trả đúng header `Content-Disposition` → frontend chỉ cần mở `url`. **Kết quả BE-1: B2 trả đúng, dùng cách này.**
+- B2 bỏ qua → dự phòng ở frontend: tệp ≤ 50 MB thì `fetch(url)` lấy blob rồi lưu bằng `<a download="<tên gốc>">` (cần CORS cho GET, đã có); tệp lớn hơn (video) thì mở `url`, tên lấy từ cuối key (không dấu).
+
+`POST /posts/:id/download` luôn trả `{ url, fileName, size }` để frontend làm được cả hai cách. Hàm dùng chung ở frontend: `KTL.download` (FE-1).
+
+**Kết quả kiểm chứng B2** (AI điền sau BE-1 từ kết quả `scripts/publicStorageCheck.ts`; các bước sau đọc bảng này):
+
+| Kiểm tra | Kết quả |
+|---|---|
+| Preflight CORS cho PUT từ `http://localhost:8080` được chấp nhận | ✓ 200, `access-control-allow-origin: http://localhost:8080`, cho phép `PUT` và header `content-type` |
+| URL ký không chứa tham số checksum | ✓ chỉ có các tham số `X-Amz-*` và `x-id` |
+| PUT sai dung lượng đã ký bị từ chối (403) | ✓ đúng dung lượng: 200; thừa 1 byte: 403 `SignatureDoesNotMatch`. Tệp không thể lớn hơn số đã khai lúc xin URL |
+| `response-content-disposition` có tác dụng | ✓ B2 trả nguyên giá trị đã ký: `attachment; filename="de-thi-thu.pdf"; filename*=UTF-8''%C4%90%E1%BB%81%20thi%20th%E1%BB%AD.pdf` |
+| GET có header `Range` trả 206 (tua video) | ✓ 206, `Content-Range: bytes 0-9/57` |
+
+Thử ngày 19/12/2026 trên bucket thật. Kèm theo: GET và PUT từ `http://localhost:8080` đều có `access-control-allow-origin`, PUT đọc được `ETag` (`access-control-expose-headers: etag, content-length, content-range`); tệp thử xóa xong không còn phiên bản nào.
 
 ### 3.5 Danh sách API
 
@@ -181,16 +220,16 @@ Gốc `/v1/public`. Mọi endpoint dưới đây cần header `X-App-Name`. Cộ
 | PATCH | `/posts/:id` | có (chủ bài) | Sửa thông tin, không đổi tệp |
 | DELETE | `/posts/:id` | có (chủ bài) | Xóa mềm bài, xóa hẳn tệp trong kho |
 | POST | `/posts/:id/view` | không | +1 lượt xem (frontend gọi 1 lần mỗi phiên) |
-| POST | `/posts/:id/download` | tùy | Kiểm tra quyền tải, +1 lượt tải, trả `{ url }` |
+| POST | `/posts/:id/download` | tùy | Kiểm tra quyền tải, +1 lượt tải, trả `{ url, fileName, size }` (cách tải: mục 3.4) |
 
 Query của `GET /posts`: `kind`, `subject` (nhiều giá trị cách nhau dấu phẩy), `grade`, `docType`, `ext` (nhiều giá trị), `hasAnswer=1`, `q` (tìm không dấu, mọi từ đều phải khớp), `sort` = `newest` | `views` | `downloads` (mặc định `newest`), `page` (mặc định 1), `limit` (mặc định 12, tối đa 50), `mine=1`, `exclude=<id>`.
 
 - Mỗi phần tử danh sách: `id, kind, title, subject, subjectLabel, grade, docType, docTypeLabel, hasAnswer, tags, visibility, file { name, size, ext }, durationSec, thumbnailUrl, owner { name, picture }, stats, createdAt`.
 - Danh sách trả `{ items, pagination: { page, limit, total, totalPages } }`.
 - Chi tiết = phần tử danh sách + `description, allowDownload, fileUrl, attachments [{ name, size, ext, url }], isOwner, canDownload, updatedAt`.
-- **Không bao giờ trả ra ngoài:** email người đăng, `owner.id`, `searchText`, `key` của tệp, khóa bí mật.
+- **Không bao giờ trả ra ngoài:** email người đăng, `owner.id`, `searchText`, khóa bí mật. JSON bài đăng không có trường `key` (key vẫn nằm trong đường dẫn của URL đã ký, chuyện đó bình thường, xem mục 3.4).
 
-Mã lỗi: 400 dữ liệu sai · 401 chưa đăng nhập hoặc token hết hạn · 403 không phải chủ bài, email không được phép, không cho tải · 404 không có, hoặc là bài riêng tư của người khác · 409 tệp đã được dùng · 413 vượt dung lượng hoặc hạn mức · 429 gửi quá nhiều · 503 DB hoặc kho chưa sẵn sàng.
+Mã lỗi: 400 dữ liệu sai · 401 chưa đăng nhập hoặc token hết hạn · 403 không phải chủ bài, email không được phép, không cho tải · 404 không có, hoặc là bài riêng tư của người khác · 409 tệp đã được dùng · 413 vượt dung lượng, hạn mức của người dùng hoặc kho đầy · 429 gửi quá nhiều · 503 DB hoặc kho chưa sẵn sàng.
 
 ### 3.6 Quy ước code
 
@@ -206,6 +245,7 @@ Mã lỗi: 400 dữ liệu sai · 401 chưa đăng nhập hoặc token hết h�
   - `validates/public/upload.validate.ts`, `validates/public/post.validate.ts`
   - `controllers/public/upload.controller.ts`, `controllers/public/post.controller.ts`
   - `routes/public/upload.route.ts`, `routes/public/post.route.ts`, đăng ký trong `routes/public/index.route.ts`
+  - `scripts/publicStorageCors.ts` (đặt CORS cho bucket) và `scripts/publicStorageCheck.ts` (kiểm chứng B2 trên bucket thật): chạy tay bằng `npx ts-node`, không được `index.ts` import
 - Trả JSON `{ status: true, message: "OK", data }` hoặc `{ status: false, message }`. `message` viết tiếng Anh như API public hiện có.
 - Comment tiếng Việt không dấu, giống code hiện tại. Controller có `try/catch`, log `console.error("Public ... error:", error)`. Đọc biến môi trường lúc gọi hàm (như `utils/publicToken.util.ts`), không đọc lúc import.
 - Kiểm tra kiểu bằng `npx tsc --noEmit -p tsconfig.json`. Không dùng `npm run ts.check`, vì lệnh đó ghi đè thư mục `dist/`. Không sửa tay `dist/` (hook pre-commit tự build khi commit).
@@ -218,79 +258,48 @@ Mã lỗi: 400 dữ liệu sai · 401 chưa đăng nhập hoặc token hết h�
 - Mỗi trang một file `assets/js/<tên-trang>.js`, nạp sau `api.js`.
 - Giữ nguyên markup và class CSS. Danh sách render bằng `<template>` dựng từ thẻ mẫu sẵn có. Phần chưa có backend thì ẩn bằng thuộc tính `hidden`, không xóa.
 - Dữ liệu từ API đưa vào trang bằng `textContent` hoặc thuộc tính, không dùng `innerHTML` (tránh XSS).
-- Chạy thử qua web server (`python3 -m http.server 8080`), không mở bằng `file://`.
+- Chạy thử qua web server (`py -m http.server 8080` trên Windows, hoặc `npx serve . -l 8080`), không mở bằng `file://`.
 
 ### 3.7 Biến môi trường mới (backend)
 
-| Biến | Bắt buộc | Ví dụ / mặc định |
+| Biến | Bắt buộc | Giá trị / mặc định |
 |---|---|---|
-| `PUBLIC_STORAGE_ENDPOINT` | có | R2: `https://<ACCOUNT_ID>.r2.cloudflarestorage.com` · B2: `https://s3.<region>.backblazeb2.com` |
-| `PUBLIC_STORAGE_REGION` | có | R2: `auto` · B2: phần region trong endpoint, ví dụ `us-west-004` |
-| `PUBLIC_STORAGE_BUCKET` | có | `kho-tai-lieu-files` |
-| `PUBLIC_STORAGE_ACCESS_KEY_ID` | có | |
-| `PUBLIC_STORAGE_SECRET_ACCESS_KEY` | có | |
+| `PUBLIC_STORAGE_ENDPOINT` | có | `https://s3.us-west-004.backblazeb2.com` *(đã khai trong `.env` máy này)* |
+| `PUBLIC_STORAGE_REGION` | có | `us-west-004` *(đã khai)* |
+| `PUBLIC_STORAGE_BUCKET` | có | `kho-tai-lieu-static` *(đã khai)* |
+| `PUBLIC_STORAGE_ACCESS_KEY_ID` | có | keyID của application key B2 *(đã khai)* |
+| `PUBLIC_STORAGE_SECRET_ACCESS_KEY` | có | applicationKey của B2 *(đã khai)* |
 | `PUBLIC_APPS` | không | thêm app ngoài `kho-tai-lieu-static`, ví dụ `nhom-2,nhom-3` |
 | `PUBLIC_UPLOAD_MAX_DOCUMENT_MB` | không | `50` |
-| `PUBLIC_UPLOAD_MAX_VIDEO_MB` | không | `2048` |
-| `PUBLIC_UPLOAD_QUOTA_MB` | không | `5120` (`0` = không giới hạn) |
+| `PUBLIC_UPLOAD_MAX_VIDEO_MB` | không | `500` |
+| `PUBLIC_UPLOAD_QUOTA_MB` | không | `1024` (`0` = không giới hạn) |
+| `PUBLIC_UPLOAD_TOTAL_QUOTA_MB` | không | `9216` (`0` = không giới hạn). Khi B2 đã thêm thẻ thì có thể nâng |
 | `PUBLIC_UPLOAD_ALLOWED_EMAILS` | không | để trống = ai đăng nhập cũng được |
 
 Dùng lại `DATABASE_URL`, `TOKEN_SECRET` / `PUBLIC_TOKEN_SECRET` đang có.
+`B2_ADMIN_KEY_ID`, `B2_ADMIN_KEY`: chỉ dùng khi chạy `scripts/publicStorageCors.ts`, nhập tạm trong terminal, **không** ghi vào `.env` hay Vercel (xem 0.1).
 
 ---
 
 ## 4. Bước 0 · Chuẩn bị (bạn tự làm, không cần AI)
 
-### 0.1 Tạo kho lưu file (chọn một trong hai)
+### 0.1 Kho Backblaze B2 (đã tạo)
 
-**Cách A · Cloudflare R2 (khuyên dùng)**
+Đã có: bucket `kho-tai-lieu-static` (vùng `us-west-004`), application key, 5 biến `PUBLIC_STORAGE_*` trong `social-media/.env` của máy này. Còn lại:
 
-1. Vào dash.cloudflare.com → **R2 Object Storage** → kích hoạt R2 (có thể phải thêm thẻ hoặc PayPal).
-2. **Create bucket**, tên `kho-tai-lieu-files`.
-3. Vào bucket → **Settings** → **CORS Policy** → dán đoạn JSON bên dưới.
-4. R2 → **Manage API tokens** → tạo token quyền **Object Read & Write**, chỉ áp dụng cho bucket trên. Lưu lại **Access Key ID**, **Secret Access Key** và endpoint S3 (`https://<ACCOUNT_ID>.r2.cloudflarestorage.com`).
+1. **Bucket phải là Private** (B2 → Buckets → `kho-tai-lieu-static` → Bucket Settings → Files in Bucket are: Private). *BE-1 đã kiểm tra ngày 19/12: trả 401, đúng.* Kiểm tra nhanh trong Git Bash:
 
-```json
-[
-  {
-    "AllowedOrigins": [
-      "https://kho-tai-lieu-static.vercel.app",
-      "http://localhost:8080",
-      "http://127.0.0.1:8080",
-      "http://localhost:5500"
-    ],
-    "AllowedMethods": ["GET", "PUT", "HEAD"],
-    "AllowedHeaders": ["Content-Type"],
-    "ExposeHeaders": ["ETag"],
-    "MaxAgeSeconds": 3600
-  }
-]
-```
+   ```bash
+   curl -s -o /dev/null -w "%{http_code}\n" https://s3.us-west-004.backblazeb2.com/kho-tai-lieu-static/khong-co.txt
+   # 401 hoặc 403: private, đúng. 404: bucket đang public, hãy đổi sang Private.
+   ```
 
-**Cách B · Backblaze B2 (không cần thẻ)**
+2. **CORS:** *đã đặt ngày 19/12 ở BE-1, bằng key trong `.env` (không cần key quản trị). Chỉ chạy lại `npx ts-node scripts/publicStorageCors.ts` khi thêm domain frontend (mục 9).* Script `scripts/publicStorageCors.ts` đặt CORS qua S3 API (không cần B2 CLI), thử bằng key trong `.env` trước. Nếu sau này đổi sang key không có quyền sửa cài đặt bucket, script báo AccessDenied: khi đó dùng tạm một key loại "All buckets", quyền "Read and Write" (dùng xong thì xóa), hoặc **Master Application Key**. Key này chỉ nhập tạm trong terminal lúc chạy script, không ghi vào `.env` hay Vercel.
+   Nếu trước đây đã bật CORS ở giao diện web (Bucket Settings → CORS Rules) và script báo lỗi, chọn "Do not share" rồi chạy lại script.
 
-1. Đăng ký B2 Cloud Storage ở backblaze.com → **Create a Bucket**, chọn **Private**, tên `kho-tai-lieu-files`.
-2. Ghi lại **Endpoint** của bucket (dạng `s3.us-west-004.backblazeb2.com`). Region là phần ở giữa (`us-west-004`).
-3. **Application Keys** → tạo key chỉ cho bucket này, quyền Read and Write → lưu **keyID** và **applicationKey**.
-4. CORS: màn hình web của B2 chỉ tạo được quy tắc CORS đơn giản, không đủ cho trình duyệt tải lên (PUT). Đặt quy tắc dưới đây bằng B2 CLI (`b2 bucket update ... --cors-rules '<JSON>'`; cú pháp đổi theo phiên bản, xem `--help`), hoặc nhờ AI viết lệnh theo tài liệu B2.
+3. **Caps & Alerts** (vì chưa thêm thẻ): B2 → Caps & Alerts → đặt cap 0 USD mỗi ngày cho lưu trữ và tải xuống (nếu B2 cho đặt), bật email cảnh báo. Backend đã giữ cả kho dưới 9 GB; cap chủ yếu để chặn phí khi lượng tải xuống vượt mức miễn phí (mục 2).
 
-```json
-[
-  {
-    "corsRuleName": "kho-tai-lieu",
-    "allowedOrigins": [
-      "https://kho-tai-lieu-static.vercel.app",
-      "http://localhost:8080",
-      "http://127.0.0.1:8080",
-      "http://localhost:5500"
-    ],
-    "allowedOperations": ["s3_put", "s3_get", "s3_head"],
-    "allowedHeaders": ["content-type"],
-    "exposeHeaders": ["etag"],
-    "maxAgeSeconds": 3600
-  }
-]
-```
+4. **Lifecycle** (thêm sau BE-1): B2 → Buckets → `kho-tai-lieu-static` → Lifecycle Settings → chọn "Keep only the last version of the file". B2 mặc định giữ mọi phiên bản: ai PUT lại nhiều lần vào cùng một URL ký (URL có hạn 2 giờ) sẽ tạo nhiều bản cũ, các bản này vẫn tính dung lượng nhưng backend không thấy. Với lựa chọn này, B2 tự xóa bản cũ sau 1 ngày. Việc xóa tệp của backend không phụ thuộc cài đặt này (xem "Xóa tệp" ở mục 3.4).
 
 ### 0.2 Kiểm tra MongoDB
 
@@ -298,32 +307,40 @@ Dùng lại `DATABASE_URL`, `TOKEN_SECRET` / `PUBLIC_TOKEN_SECRET` đang có.
 
 ### 0.3 Khai báo biến môi trường (mục 3.7)
 
-- Máy của bạn: thêm vào `social-media/.env`.
-- Bản thật: Vercel → Project `social-media` → Settings → Environment Variables, xong thì Redeploy.
+- Máy này: 5 biến `PUBLIC_STORAGE_*` đã có trong `social-media/.env`. Các biến còn lại ở mục 3.7 đều có mặc định, chỉ khai khi muốn đổi.
+- Bản thật: Vercel → Project `social-media` → Settings → Environment Variables → thêm 5 biến `PUBLIC_STORAGE_*` (copy từ `.env`), xong thì Redeploy.
 
-### 0.4 Tạo nhánh
+### 0.4 Nhánh làm việc
 
-Trong cả hai repo: `git checkout -b feature/public-upload`.
+Nhánh `feature/public-upload` đã có trên GitHub ở cả hai repo. Trên máy này chỉ cần chuyển sang (repo `social-media` đã chuyển ngày 19/12):
 
-### 0.5 Chuẩn bị để tự kiểm tra
+```bash
+cd /d/INFORMATION/Projects/test/kho-tai-lieu-static && git checkout feature/public-upload
+```
 
-Để sẵn `test.pdf` (PDF nhỏ bất kỳ) và `test.mp4` (video ngắn) trong thư mục `Downloads/test`.
+### 0.5 Chuẩn bị để tự kiểm tra (Windows)
+
+- Mở terminal **Git Bash** (VS Code: Terminal → New Terminal → mũi tên cạnh dấu `+` → Git Bash). Các lệnh bên dưới viết cho bash; PowerShell xử lý dấu ngoặc kép khác nên sẽ lỗi.
+- Cài `jq` một lần: `winget install jqlang.jq`, rồi mở lại terminal. Trong Git Bash chạy `echo "alias jq='jq -b'" >> ~/.bashrc && source ~/.bashrc`, vì thiếu `-b` thì jq trên Windows in xuống dòng kiểu CRLF, làm hỏng URL lấy ra bằng `$(...)`.
+- Để sẵn `test.pdf` (PDF nhỏ bất kỳ) và `test.mp4` (video ngắn, dưới 500 MB) trong thư mục `D:\INFORMATION\Projects\test`.
+- Chữ tiếng Việt trong JSON của lệnh curl viết bằng mã `\uXXXX` (vd `\u0110\u1ec1 thi th\u1eed` = "Đề thi thử") để Windows không làm hỏng dấu khi truyền tham số.
 
 ```bash
 # Terminal 1: backend
-cd social-media && npm start
+cd /d/INFORMATION/Projects/test/social-media && npm start
 
 # Terminal 2: frontend
-cd kho-tai-lieu-static && python3 -m http.server 8080
+cd /d/INFORMATION/Projects/test/kho-tai-lieu-static && py -m http.server 8080
 # Mở http://localhost:8080, Console của trình duyệt gõ:
 #   localStorage.setItem("ktl.apiBase", "http://localhost:3000/v1/public")
 
-# Terminal 3 (ở thư mục Downloads/test): biến dùng cho curl
+# Terminal 3: biến dùng cho curl
+cd /d/INFORMATION/Projects/test
 export API=http://localhost:3000/v1/public
 export APP=kho-tai-lieu-static
 # Token cách 1: đăng nhập Google ở http://localhost:8080, rồi Console gõ localStorage.getItem("ktl.token")
 # Token cách 2: tạo token thử bằng secret trong social-media/.env
-export TOKEN=$(cd social-media && npx ts-node -e 'require("dotenv").config(); const t=require("./utils/publicToken.util").default; console.log(t.generateAccessToken({id:"test-user-1",email:"test@example.com",name:"Người thử",provider:"google"}))')
+export TOKEN=$(cd social-media && npx ts-node -e 'require("dotenv").config(); const t=require("./utils/publicToken.util").default; console.log(t.generateAccessToken({id:"test-user-1",email:"test@example.com",name:"Ng\u01b0\u1eddi th\u1eed",provider:"google"}))')
 ```
 
 ---
@@ -342,17 +359,28 @@ Việc cần làm:
 3. helpers/publicApp.helper.ts và middlewares/public/app.middleware.ts (requireApp): đọc header X-App-Name, kiểm tra theo mục 3.2, đặt res.locals.publicApp.
 4. middlewares/public/database.middleware.ts (requireDatabase): mongoose đã kết nối thì cho qua; đang kết nối thì chờ tối đa 5 giây; đang ngắt kết nối thì gọi lại database.connect() trong configs/database.config.ts (tối đa 1 lần mỗi 30 giây) và trả 503 "Database is unavailable, please try again later".
 5. Thêm optionalUser vào middlewares/public/auth.middleware.ts: token hợp lệ thì đặt res.locals.publicUser; không có hoặc sai thì bỏ qua, không trả lỗi.
-6. services/public/storage.service.ts: tạo S3Client từ PUBLIC_STORAGE_*, đặt requestChecksumCalculation và responseChecksumValidation = "WHEN_REQUIRED" (bản SDK mới tự thêm checksum, R2/B2 hay báo lỗi với URL ký dùng trên trình duyệt). Các hàm:
+6. services/public/storage.service.ts: tạo S3Client từ PUBLIC_STORAGE_*, đặt requestChecksumCalculation và responseChecksumValidation = "WHEN_REQUIRED" (bản SDK mới tự thêm checksum CRC32, B2 hay báo lỗi với URL ký dùng trên trình duyệt). Không gửi x-amz-acl, x-amz-tagging (B2 không hỗ trợ). Các hàm:
    - isConfigured()
    - createUploadUrl({ key, contentType, contentLength?, expiresIn })
-   - createViewUrl({ key, fileName, expiresIn }): Content-Disposition inline
-   - createDownloadUrl({ key, fileName, expiresIn }): Content-Disposition attachment, tên tiếng Việt dùng filename*=UTF-8'' kèm tên không dấu dự phòng
+   - createViewUrl({ key, fileName, expiresIn }): response-content-disposition inline
+   - createDownloadUrl({ key, fileName, expiresIn }): response-content-disposition attachment theo mục 3.4, tên tiếng Việt dùng filename*=UTF-8'' kèm tên không dấu dự phòng
    - headObject(key): trả { size, contentType }, hoặc null nếu không có
    - deleteObjects(keys)
 7. GET /v1/public/uploads/config (routes/public/upload.route.ts, controllers/public/upload.controller.ts, đăng ký trong routes/public/index.route.ts): middleware requireApp, không cần database. Trả { app, storageConfigured, limits (MB), formats theo purpose, subjects, docTypes, grades, quotaMb, maxAttachments, maxTags }.
 8. Thêm các biến mới vào .env.example kèm comment ngắn (không ghi giá trị bí mật).
+9. scripts/publicStorageCors.ts (chạy: npx ts-node scripts/publicStorageCors.ts; thêm --show thì chỉ in quy tắc hiện tại): nạp dotenv, dùng PutBucketCors của @aws-sdk/client-s3 đặt 1 quy tắc cho bucket PUBLIC_STORAGE_BUCKET:
+   - AllowedOrigins: https://kho-tai-lieu-static.vercel.app, http://localhost:8080, http://127.0.0.1:8080, http://localhost:5500, http://127.0.0.1:5500 và các origin trong PUBLIC_REDIRECT_ORIGINS (có "*" thì chỉ dùng "*").
+   - AllowedMethods GET, PUT, HEAD; AllowedHeaders content-type, range; ExposeHeaders ETag, Content-Length, Content-Range; MaxAgeSeconds 3600.
+   - Có B2_ADMIN_KEY_ID và B2_ADMIN_KEY thì dùng cặp key đó, không thì dùng PUBLIC_STORAGE_*. Bị AccessDenied thì in hướng dẫn ở mục 0.1 của PLAN. Đặt xong thì gọi GetBucketCors và in kết quả.
+10. scripts/publicStorageCheck.ts (chạy: npx ts-node scripts/publicStorageCheck.ts): dùng chính storage.service, tạo tệp thử dưới prefix _healthcheck/, in bảng ✓/✗ cho đúng 5 dòng của bảng "Kết quả kiểm chứng B2" ở mục 3.4:
+   - OPTIONS tới URL ký PUT với Origin http://localhost:8080, Access-Control-Request-Method PUT, Access-Control-Request-Headers content-type → có Access-Control-Allow-Origin không;
+   - uploadUrl có chứa x-amz-checksum hay x-amz-sdk-checksum-algorithm không;
+   - PUT đúng dung lượng → 200; URL ký cho N byte nhưng gửi N+1 byte → 403 hay 200;
+   - GET bằng createDownloadUrl với tên "Đề thi thử.pdf" → in header Content-Disposition nhận được;
+   - GET kèm Range: bytes=0-9 → 206 không.
+   Luôn xóa tệp thử ở cuối, kể cả khi có bước lỗi. Không in khóa bí mật.
 
-Xong thì chạy npx tsc --noEmit -p tsconfig.json cho tới khi hết lỗi. Báo lại danh sách file đã đổi. Không commit.
+Xong thì chạy npx tsc --noEmit -p tsconfig.json cho tới khi hết lỗi. Thử chạy 2 script; nếu không gọi được mạng thì đưa lệnh để tôi tự chạy rồi dán kết quả. Điền bảng "Kết quả kiểm chứng B2" ở mục 3.4 của PLAN theo kết quả thật. Báo lại danh sách file đã đổi. Không commit.
 ```
 
 **Tự kiểm tra**
@@ -361,6 +389,23 @@ Xong thì chạy npx tsc --noEmit -p tsconfig.json cho tới khi hết lỗi. B�
 curl -s "$API" | jq .message                                      # "Public API is running"
 curl -s "$API/uploads/config" -H "X-App-Name: $APP" | jq .data   # storageConfigured: true
 curl -s "$API/uploads/config" -H "X-App-Name: app-la" | jq        # 400
+
+cd social-media
+# Đặt CORS bằng key trong .env
+npx ts-node scripts/publicStorageCors.ts
+# Chỉ khi lệnh trên báo AccessDenied: nhập key quản trị (mục 0.1), key không lưu vào lịch sử lệnh
+read -rp "B2 keyID: " B2_ADMIN_KEY_ID; read -rsp "B2 applicationKey: " B2_ADMIN_KEY; echo
+B2_ADMIN_KEY_ID="$B2_ADMIN_KEY_ID" B2_ADMIN_KEY="$B2_ADMIN_KEY" npx ts-node scripts/publicStorageCors.ts
+unset B2_ADMIN_KEY_ID B2_ADMIN_KEY
+
+# Kiểm chứng B2, dán kết quả cho AI để điền bảng ở mục 3.4
+npx ts-node scripts/publicStorageCheck.ts
+
+# Preflight giống trình duyệt: phải thấy dòng access-control-allow-origin
+curl -s -i -X OPTIONS "https://s3.us-west-004.backblazeb2.com/kho-tai-lieu-static/_healthcheck/x" \
+  -H "Origin: http://localhost:8080" -H "Access-Control-Request-Method: PUT" \
+  -H "Access-Control-Request-Headers: content-type" | head -n 12
+cd ..
 ```
 
 ### BE-2 · Xin URL tải lên, hủy tệp, dung lượng đã dùng
@@ -368,7 +413,7 @@ curl -s "$API/uploads/config" -H "X-App-Name: app-la" | jq        # 400
 ```text
 Đọc social-media/docs/PLAN-dang-tai-file-video.md (mục 1 và 3) rồi làm bước BE-2 trong repo social-media. BE-1 đã xong (config, requireApp, requireDatabase, optionalUser, storage.service).
 
-1. Tạo enums/publicPost.enum.ts (purpose, trạng thái tệp, kind, visibility) và models/publicUpload.model.ts theo bảng publicUploads ở mục 3.3 (key unique, index { app, ownerId, status }).
+1. Thêm vào enums/publicPost.enum.ts (BE-1 đã tạo EPublicUploadPurpose) các enum trạng thái tệp, kind, visibility; tạo models/publicUpload.model.ts theo bảng publicUploads ở mục 3.3 (key unique, index { app, ownerId, status } và { status }).
 2. POST /v1/public/uploads/sign: requireApp, requireUser, requireDatabase, rateLimit 30 lần/phút. Validate trong validates/public/upload.validate.ts: body { purpose, fileName (1–255 ký tự), size (số nguyên > 0) }.
    Kiểm tra theo thứ tự:
    - kho chưa cấu hình → 503
@@ -376,10 +421,10 @@ curl -s "$API/uploads/config" -H "X-App-Name: app-la" | jq        # 400
    - đuôi tệp không hợp lệ với purpose → 400, nêu các đuôi cho phép
    - size vượt giới hạn của purpose → 413
    - dung lượng đã dùng + size vượt PUBLIC_UPLOAD_QUOTA_MB → 413, nêu số đã dùng và hạn mức
-   Tạo key theo mục 3.4 (bỏ dấu tên tệp bằng utils/slug.util.ts, tối đa 60 ký tự, giữ đuôi), MIME lấy từ config theo đuôi. Ghi publicUploads (status pending, size = số khai). Ký URL PUT 2 giờ.
-   Nếu SDK hỗ trợ thì ký kèm Content-Length; ghi rõ trong phần báo cáo là đã ký hay chưa, để tôi thử bằng curl.
+   - tổng dung lượng cả kho (mọi app) + size vượt PUBLIC_UPLOAD_TOTAL_QUOTA_MB → 413 "Storage is full, please contact the administrator"
+   Tạo key theo mục 3.4 (không chứa ownerId; tên tệp cuối key lấy từ storageService.toAsciiFileName, hàm này đã tách đuôi, bỏ dấu, cắt 60 ký tự, rỗng thì "tep"), MIME lấy từ config theo đuôi. Ghi publicUploads (status pending, size = số khai). Ký URL PUT 2 giờ, ký kèm Content-Length (B2 có chặn thật không: xem bảng kiểm chứng ở mục 3.4).
    Trả { key, uploadUrl, method: "PUT", headers: { "Content-Type": ... }, expiresIn, maxBytes }.
-3. DELETE /v1/public/uploads: requireApp, requireUser, requireDatabase. Body { key }. Chỉ xử lý tệp của chính người đó trong app (không thấy → 404; tệp đã dùng cho bài đăng → 409). Xóa trong kho, đặt status deleted.
+3. DELETE /v1/public/uploads: requireApp, requireUser, requireDatabase. Body { key }. Chỉ xử lý tệp của chính người đó trong app (không thấy → 404; tệp đã dùng cho bài đăng → 409). Xóa trong kho bằng storageService.deleteObjects (xóa hẳn mọi phiên bản), đặt status deleted.
 4. GET /v1/public/uploads/usage: requireApp, requireUser, requireDatabase. Trả { usedBytes, quotaBytes } (quotaBytes = null nếu không giới hạn).
 Logic đặt trong services/public/upload.service.ts, controller chỉ gọi service.
 
@@ -389,11 +434,11 @@ Chạy npx tsc --noEmit -p tsconfig.json tới khi hết lỗi. Báo lại file 
 **Tự kiểm tra**
 
 ```bash
-# Ký URL cho test.pdf
-SIZE=$(stat -f%z test.pdf)
+# Ký URL cho test.pdf, khai tên "Đề thi thử.pdf"
+SIZE=$(stat -c%s test.pdf)
 curl -s -X POST "$API/uploads/sign" -H "X-App-Name: $APP" -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -d "{\"purpose\":\"document\",\"fileName\":\"Đề thi thử.pdf\",\"size\":$SIZE}" | tee /tmp/sign.json | jq
+  -d "{\"purpose\":\"document\",\"fileName\":\"\u0110\u1ec1 thi th\u1eed.pdf\",\"size\":$SIZE}" | tee /tmp/sign.json | jq
 
 # Đẩy tệp lên kho → in ra 200
 curl -s -o /dev/null -w "%{http_code}\n" -X PUT -H "Content-Type: application/pdf" \
@@ -411,7 +456,7 @@ curl -s -X DELETE "$API/uploads" -H "X-App-Name: $APP" -H "Authorization: Bearer
 ```
 
 - `fileName` là `virus.exe` → 400; `size` là `99999999999` → 413; bỏ header Authorization → 401.
-- Nếu AI báo đã ký Content-Length: PUT một tệp khác dung lượng đã khai → kho trả 403.
+- Nếu bảng kiểm chứng ở mục 3.4 ghi B2 chặn PUT sai dung lượng: PUT một tệp khác dung lượng đã khai → 403.
 
 ### BE-3 · Tạo bài đăng
 
@@ -442,7 +487,7 @@ Chạy npx tsc --noEmit -p tsconfig.json tới khi hết lỗi. Báo lại file 
 KEY=$(jq -r .data.key /tmp/sign.json)
 curl -s -X POST "$API/posts" -H "X-App-Name: $APP" -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -d "{\"kind\":\"document\",\"title\":\"Sóng cơ – Giao thoa sóng\",\"subject\":\"ly\",\"grade\":12,\"docType\":\"chuyen-de\",\"tags\":[\"Sóng cơ\",\"THPTQG\"],\"file\":{\"key\":\"$KEY\",\"name\":\"Đề thi thử.pdf\"}}" \
+  -d "{\"kind\":\"document\",\"title\":\"S\u00f3ng c\u01a1 \u2013 Giao thoa s\u00f3ng\",\"subject\":\"ly\",\"grade\":12,\"docType\":\"chuyen-de\",\"tags\":[\"S\u00f3ng c\u01a1\",\"THPTQG\"],\"file\":{\"key\":\"$KEY\",\"name\":\"\u0110\u1ec1 thi th\u1eed.pdf\"}}" \
   | tee /tmp/post.json | jq
 ```
 
@@ -485,7 +530,7 @@ curl -s "$API/posts" -H "X-App-Name: nhom-2" | jq .message          # 400: app c
 1. PATCH /v1/public/posts/:id: requireApp, requireUser, requireDatabase. Không thấy (theo luật 404 của BE-4) → 404; không phải chủ bài → 403. Cho sửa title, description, subject, grade, docType, hasAnswer, tags, visibility, allowDownload; trường nào cũng tùy chọn, validate giống POST (dùng lại code). Tính lại searchText. Trả toDetail.
 2. DELETE /v1/public/posts/:id: chỉ chủ bài. Đặt deleted = true và deletedAt; xóa file, attachments, thumbnail trong kho; chuyển các publicUploads của bài sang deleted. Lỗi khi xóa trong kho thì chỉ log, vẫn trả 200.
 3. POST /v1/public/posts/:id/view: requireApp, requireDatabase, rateLimit 60 lần/phút. Chỉ tăng với bài public chưa xóa ($inc stats.views). Trả { views }.
-4. POST /v1/public/posts/:id/download: requireApp, optionalUser, requireDatabase, rateLimit 30 lần/phút. Bài không xem được → 404; allowDownload = false và không phải chủ → 403. Query tùy chọn attachment=<số thứ tự> để tải tài liệu kèm video. $inc stats.downloads rồi trả { url } (URL tải xuống 10 phút, đúng tên tệp gốc).
+4. POST /v1/public/posts/:id/download: requireApp, optionalUser, requireDatabase, rateLimit 30 lần/phút. Bài không xem được → 404; allowDownload = false và không phải chủ → 403. Query tùy chọn attachment=<số thứ tự> để tải tài liệu kèm video. $inc stats.downloads rồi trả { url, fileName, size } (URL tải xuống 10 phút, tạo theo mục 3.4).
 
 Chạy npx tsc --noEmit -p tsconfig.json tới khi hết lỗi. Báo lại file đã đổi. Không commit.
 ```
@@ -497,12 +542,12 @@ ID=$(jq -r .data.id /tmp/post.json)
 
 # Sửa tiêu đề và chuyển sang "Chỉ mình tôi"
 curl -s -X PATCH "$API/posts/$ID" -H "X-App-Name: $APP" -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" -d '{"title":"Sóng cơ (bản sửa)","visibility":"private"}' | jq .data.title
+  -H "Content-Type: application/json" -d '{"title":"S\u00f3ng c\u01a1 (b\u1ea3n s\u1eeda)","visibility":"private"}' | jq .data.title
 
 # Không có token → 404, vì bài đã riêng tư
 curl -s "$API/posts/$ID" -H "X-App-Name: $APP" | jq .message
 
-# Lấy link tải → mở link, tệp tải về đúng tên "Đề thi thử.pdf"
+# Lấy link tải → mở link: tên "Đề thi thử.pdf" nếu bảng kiểm chứng ở mục 3.4 ghi response-content-disposition có tác dụng, ngược lại "de-thi-thu.pdf"
 curl -s -X POST "$API/posts/$ID/download" -H "X-App-Name: $APP" -H "Authorization: Bearer $TOKEN" | jq -r .data.url
 
 # Xóa → true, tệp biến mất khỏi bucket
@@ -514,7 +559,7 @@ curl -s -X DELETE "$API/posts/$ID" -H "X-App-Name: $APP" -H "Authorization: Bear
 ```text
 Đọc social-media/docs/PLAN-dang-tai-file-video.md (mục 1 và 3) rồi làm bước BE-6 trong repo social-media. BE-1 → BE-5 đã xong.
 
-1. docs/public-api.md: thêm mục "3. Tài liệu & video": luồng 3 bước có ví dụ fetch và XMLHttpRequest có thanh %, bảng endpoint, body / query, kết quả mẫu, lỗi thường gặp, giới hạn, cách cấu hình CORS của bucket, cách thêm một khách hàng mới. Sửa phần đầu tài liệu: AI chat và đăng nhập Google vẫn không cần MongoDB; tài liệu & video cần MongoDB và kho lưu file. Thêm biến mới vào bảng biến môi trường.
+1. docs/public-api.md: thêm mục "3. Tài liệu & video": luồng 3 bước có ví dụ fetch và XMLHttpRequest có thanh %, bảng endpoint, body / query, kết quả mẫu, lỗi thường gặp, giới hạn, cách đặt CORS cho bucket bằng scripts/publicStorageCors.ts, cách thêm một khách hàng mới. Sửa phần đầu tài liệu: AI chat và đăng nhập Google vẫn không cần MongoDB; tài liệu & video cần MongoDB và kho lưu file. Thêm biến mới vào bảng biến môi trường.
 2. controllers/public/info.controller.ts: thêm các endpoint mới vào danh sách (ghi chú header X-App-Name). Sửa comment đầu routes/public/index.route.ts (hiện ghi "khong dung MongoDB").
 3. Rà soát toàn bộ code BE-1 → BE-5 và sửa nếu thấy: đọc hoặc sửa được dữ liệu của app khác, người khác; dùng được key không phải của mình; regex injection ở q; trả ra email, owner.id, key, searchText; thiếu try/catch; kiểu any không cần thiết; route tĩnh bị route /:id chặn mất.
 
@@ -546,6 +591,7 @@ curl -s https://social-media-taupe-pi.vercel.app/v1/public/uploads/config -H "X-
    - KTL.uploadFile(file, purpose, onProgress): gọi POST /uploads/sign, rồi PUT tệp lên uploadUrl bằng XMLHttpRequest với đúng headers server trả về. Trả về { promise, abort }; promise trả { key, name, size }; onProgress nhận { loaded, total, percent, etaSeconds }.
    - KTL.cancelUpload(key) → DELETE /uploads.
    - KTL.getUploadConfig(): GET /uploads/config, cache trong sessionStorage.
+   - KTL.download(postId, attachmentIndex?): POST /posts/:id/download (kèm ?attachment=<i> nếu có) rồi tải theo mục 3.4 "Tải xuống đúng tên tệp gốc"; đọc bảng "Kết quả kiểm chứng B2" để chọn cách.
    - Tiện ích: KTL.formatBytes (860 KB, 1,4 GB), KTL.formatDuration (giây → 45:10 hoặc 1:02:05), KTL.formatNumber (12400 → 12,4k), KTL.timeAgo ("5 phút trước", "Hôm qua"...), KTL.fileIcon(ext).
    - KTL.requireLogin(): chưa đăng nhập thì lưu location.href vào sessionStorage "ktl.returnTo" rồi chuyển sang dang-nhap.html; trả true/false.
 2. assets/js/dang-nhap.js: đăng nhập xong chuyển về ktl.returnTo (chỉ khi cùng origin) rồi xóa khóa đó; không có thì về index.html như cũ.
@@ -624,11 +670,11 @@ Báo lại file đã đổi. Không commit.
 
 1. GET /posts/:id → điền tiêu đề, môn, lớp, loại, "có đáp án", mô tả, thẻ, người đăng, thời gian đăng (KTL.timeAgo), lượt xem, lượt tải, định dạng, dung lượng. Không có id, id sai hoặc 404 → khối "Không tìm thấy tài liệu" + link về tai-lieu.html.
 2. Xem trước trong khối .viewer: pdf → <iframe>; ảnh → <img>; doc, docx, ppt, pptx, xls, xlsx → <iframe> Office viewer https://view.officeapps.live.com/op/embed.aspx?src=<encodeURIComponent(fileUrl)>. Word / PowerPoint trên 10 MB hoặc Excel trên 5 MB thì thêm dòng "Tệp lớn có thể không xem trước được, hãy tải xuống". Luôn có link "Mở trong tab mới".
-3. Nút "Tải xuống" (đầu trang và card Tải xuống): POST /posts/:id/download rồi chuyển tới url nhận được. canDownload = false → khóa nút, ghi "Người đăng không cho tải xuống".
+3. Nút "Tải xuống" (đầu trang và card Tải xuống): gọi KTL.download(id). canDownload = false → khóa nút, ghi "Người đăng không cho tải xuống".
 4. Đếm lượt xem: POST /posts/:id/view một lần mỗi phiên (đánh dấu trong sessionStorage).
 5. Chủ bài (isOwner): nút "Sửa" (popover form sửa thông tin + quyền xem + cho tải → PATCH, xong thì cập nhật trang) và "Xóa" (confirm → DELETE → về tai-lieu.html?mine=1).
 6. Popover "Chia sẻ & phân quyền" → "Chia sẻ": nút "Sao chép liên kết" (navigator.clipboard) và trạng thái Công khai / Chỉ mình tôi. Ẩn phần cấp quyền theo từng người và khối "người đang xem cùng".
-7. "Tài liệu liên quan": GET /posts?kind=document&subject=<môn>&exclude=<id>&limit=4&sort=views; không có thì ẩn khối.
+7. Khối "Tài liệu tương tự" (các thẻ .doc-card cuối trang): GET /posts?kind=document&subject=<môn>&exclude=<id>&limit=4&sort=views; không có thì ẩn khối. Card "Bài giảng liên quan": GET /posts?kind=video&subject=<môn>&limit=3, link sang xem-bai-giang.html?id=...; không có thì ẩn card.
 8. Đổi document.title theo tiêu đề tài liệu.
 
 Báo lại file đã đổi. Không commit.
@@ -648,8 +694,8 @@ Tiến độ xem lưu trong localStorage, khóa "ktl.progress.<id>" = { t: giây
    - Thay trình phát giả bằng <video controls preload="metadata" playsinline>, src = fileUrl, poster = thumbnailUrl. Thanh điều khiển giả trong HTML: giữ nút "Tài liệu", ẩn phần còn lại.
    - Nhớ phút đã xem: lưu mỗi 5 giây, khi pause và khi rời trang. Mở lại thì tua tới chỗ cũ, hiện "Đang xem tiếp từ 12:34" kèm nút "Xem từ đầu". Xem quá 95% thì lưu là đã xem xong.
    - URL video có hạn 6 giờ: khi <video> báo lỗi, gọi lại GET /posts/:id lấy fileUrl mới rồi tua về chỗ cũ (thử 1 lần).
-   - Tài liệu kèm: nút "Tài liệu" mở popover #pip-doc với <iframe> tài liệu kèm đầu tiên (nhiều tài liệu thì có chỗ chọn; xem trước theo luật của FE-5); không có tài liệu kèm thì ẩn nút. Có nút tải tài liệu kèm nếu canDownload (POST /posts/:id/download?attachment=<i>).
-   - Thông tin bài: tiêu đề, mô tả, môn, người đăng, ngày đăng, lượt xem; đếm lượt xem 1 lần mỗi phiên; nút tải video nếu canDownload; chủ bài có Sửa / Xóa như FE-5.
+   - Tài liệu kèm: nút "Tài liệu" mở popover #pip-doc với <iframe> tài liệu kèm đầu tiên (nhiều tài liệu thì có chỗ chọn; xem trước theo luật của FE-5); không có tài liệu kèm thì ẩn nút. Có nút tải tài liệu kèm nếu canDownload (KTL.download(id, i)).
+   - Thông tin bài: tiêu đề, mô tả, môn, người đăng, ngày đăng, lượt xem; đếm lượt xem 1 lần mỗi phiên; nút tải video nếu canDownload (KTL.download(id)); chủ bài có Sửa / Xóa như FE-5.
    - Danh sách bên phải: video cùng môn (exclude id hiện tại, limit 8), đánh dấu đang xem / đã xem từ localStorage.
    - Ẩn các khối dữ liệu giả chưa có backend (chương, ghi chú, hỏi đáp...).
 
@@ -663,7 +709,7 @@ Báo lại file đã đổi. Không commit.
 ```text
 Đọc social-media/docs/PLAN-dang-tai-file-video.md (mục 1 và 3) rồi làm bước FE-7 trong repo kho-tai-lieu-static.
 
-1. README.md: cập nhật mục "Kết nối backend" (bảng chức năng mới: đăng tài liệu / video, kho tài liệu, chi tiết, bài giảng, xem bài giảng; header X-App-Name; tệp lưu ở kho R2/B2 riêng; link docs/public-api.md của social-media). Bỏ câu "API này không cần database". Ở mục "Những gì cần JavaScript / backend khi làm thật", bỏ "tải tệp lên" khỏi danh sách dữ liệu giả và ghi rõ những phần vẫn còn giả.
+1. README.md: cập nhật mục "Kết nối backend" (bảng chức năng mới: đăng tài liệu / video, kho tài liệu, chi tiết, bài giảng, xem bài giảng; header X-App-Name; tệp lưu ở kho Backblaze B2 riêng; link docs/public-api.md của social-media). Bỏ câu "API này không cần database". Ở mục "Những gì cần JavaScript / backend khi làm thật", bỏ "tải tệp lên" khỏi danh sách dữ liệu giả và ghi rõ những phần vẫn còn giả.
 2. Menu người dùng ở mọi trang: "Đăng tài liệu mới" → dang-tai.html, "Bài đăng của tôi" → tai-lieu.html?mine=1.
 3. Rà toàn bộ JS mới (api.js, dang-tai.js, tai-lieu.js, chi-tiet-tai-lieu.js, bai-giang.js, xem-bai-giang.js): không dùng innerHTML với dữ liệu từ API; lỗi mạng nào cũng có thông báo; token hết hạn được xử lý; dùng được trên điện thoại (chọn tệp, phát video); không còn console.log thừa.
 
@@ -756,7 +802,7 @@ Backend (S3 multipart, R2 và B2 đều hỗ trợ):
 - POST /v1/public/uploads/multipart/complete: { key, uploadId, parts: [{ partNumber, etag }] }.
 - POST /v1/public/uploads/multipart/abort: { key, uploadId }.
 Bước nào cũng kiểm tra key thuộc đúng app và đúng người.
-Frontend: KTL.uploadFile tự dùng multipart cho tệp trên 100 MB: tải tối đa 3 phần song song, mỗi phần thử lại tối đa 3 lần, % tiến độ cộng dồn, bấm X thì abort. Đọc ETag từ header phản hồi (CORS của bucket đã cho đọc ETag ở Bước 0).
+Frontend: KTL.uploadFile tự dùng multipart cho tệp trên 100 MB: tải tối đa 3 phần song song, mỗi phần thử lại tối đa 3 lần, % tiến độ cộng dồn, bấm X thì abort. Đọc ETag từ header phản hồi (CORS của bucket đã cho đọc ETag ở BE-1).
 Cập nhật mục 3.4, 3.5 của PLAN và docs/public-api.md. Chạy npx tsc --noEmit -p tsconfig.json. Báo lại file đã đổi. Không commit.
 ```
 
@@ -789,16 +835,17 @@ Liệt kê vấn đề theo mức độ nghiêm trọng, sửa các lỗi nghiê
 ## 9. Thêm một khách hàng (frontend) mới
 
 1. Đặt tên app (chữ thường, gạch ngang, vd `nhom-2`), thêm vào `PUBLIC_APPS` trên Vercel.
-2. Thêm domain của frontend vào `PUBLIC_REDIRECT_ORIGINS` (để đăng nhập Google) và vào CORS của bucket.
+2. Thêm domain của frontend vào `PUBLIC_REDIRECT_ORIGINS` (để đăng nhập Google), cả trên Vercel lẫn `.env` máy này, rồi chạy lại `npx ts-node scripts/publicStorageCors.ts` trong `social-media` để thêm domain đó vào CORS của bucket.
 3. Frontend gửi header `X-App-Name: <tên-app>`. Có thể copy `assets/js/api.js` của kho-tai-lieu-static rồi đổi `APP_NAME`. Dữ liệu tự tách riêng, không cần sửa backend.
 
 ## 10. Lưu ý và rủi ro
 
-- **Chi phí:** kho miễn phí 10 GB. Vượt mức thì R2 tự tính tiền (rẻ); B2 chưa thêm thẻ thì ngừng nhận tệp. Theo dõi dung lượng trong dashboard, chỉnh `PUBLIC_UPLOAD_QUOTA_MB` khi cần.
+- **Chi phí (B2 chưa thêm thẻ):** backend giữ cả kho dưới 9 GB (`PUBLIC_UPLOAD_TOTAL_QUOTA_MB`). Tải xuống miễn phí chỉ tới 3 lần dung lượng đang lưu mỗi tháng; đặt Caps & Alerts (Bước 0) để không phát sinh phí, khi đó B2 từ chối tải xuống vượt mức cho tới kỳ sau. Theo dõi trong dashboard B2; thêm thẻ rồi thì nâng các hạn mức.
+- **`X-App-Name` không phải cơ chế bảo mật:** trang nào cũng gửi được tên app bất kỳ. Header này chỉ để tách dữ liệu giữa các khách hàng; quyền sửa, xóa vẫn dựa trên token Google và `publicUploads`.
 - **Không có duyệt bài:** ai đăng nhập Google cũng đăng được. Khi mở cho nhiều người, nên khai `PUBLIC_UPLOAD_ALLOWED_EMAILS`.
 - **Video:** nên xuất MP4 H.264; video HEVC quay từ iPhone có thể không phát được trên một số máy. Kho chỉ lưu và phát lại tệp gốc, không tự nén hay tạo nhiều độ phân giải; cần những việc đó thì cân nhắc dịch vụ video riêng (Cloudflare Stream, Bunny Stream).
 - **Link tệp có hạn** (xem 6 giờ, tải 10 phút). Muốn chia sẻ thì gửi link trang chi tiết, không gửi link tệp.
 - **Xem trước Word / PowerPoint** dùng Office viewer của Microsoft, nghĩa là link tệp (có hạn) được gửi cho Microsoft, kể cả tài liệu "Chỉ mình tôi".
-- **Tệp bị bỏ dở:** người dùng tải tệp lên rồi đóng tab thì tệp vẫn nằm trong kho và vẫn tính vào hạn mức của họ, cho tới khi làm MR-7.
+- **Tệp bị bỏ dở:** người dùng tải tệp lên rồi đóng tab thì tệp vẫn nằm trong kho và vẫn tính vào hạn mức của họ lẫn hạn mức chung của kho, cho tới khi làm MR-7.
 - **Giới hạn số lần gọi** đếm riêng trên từng instance Vercel như API hiện có, chỉ chặn được spam đơn giản.
 - **MongoDB tạm dừng:** phần tài liệu & video trả 503; AI chat và đăng nhập Google vẫn chạy.
