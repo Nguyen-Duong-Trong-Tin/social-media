@@ -17,12 +17,14 @@ const client_s3_1 = require("@aws-sdk/client-s3");
 const s3_request_presigner_1 = require("@aws-sdk/s3-request-presigner");
 const slug = require("slug");
 const publicUpload_config_1 = __importDefault(require("../../configs/publicUpload.config"));
+const publicError_helper_1 = require("../../helpers/publicError.helper");
 // Kho file cua API public: Backblaze B2, goi qua API chuan S3 (docs/PLAN-dang-tai-file-video.md muc 2, 3.4).
 // Doi sang kho chuan S3 khac (Cloudflare R2, AWS S3...) chi can doi 5 bien PUBLIC_STORAGE_* va dat lai CORS.
 // Khong gui x-amz-acl, x-amz-tagging (B2 khong ho tro): bucket private, moi lan doc deu qua URL ky.
-class PublicStorageNotConfiguredError extends Error {
+// Kho chua khai bien moi truong: controller tra 503 (publicErrorHelper.toHttpError)
+class PublicStorageNotConfiguredError extends publicError_helper_1.PublicHttpError {
     constructor() {
-        super("File storage is not configured");
+        super(503, "File storage is not configured");
         this.name = "PublicStorageNotConfiguredError";
     }
 }

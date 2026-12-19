@@ -17,12 +17,12 @@ Cập nhật: 19/12/2026 · Backend: `social-media` (phần `/v1/public`) · Kh�
   - [x] Bucket B2 `kho-tai-lieu-static` và application key; 5 biến `PUBLIC_STORAGE_*` trong `.env` máy này và trong `.env.example`
   - [x] Nhánh `feature/public-upload` trên GitHub ở cả 2 repo (máy này: `social-media` đã chuyển sang nhánh)
   - [x] Bucket đang Private (BE-1 kiểm tra 19/12: đọc không kèm key → 401); CORS đã đặt bằng key trong `.env`
-  - Tùy chọn, không bắt buộc: Caps & Alerts, Lifecycle trên web B2 (0.1 bước 3, 4)
+  - [x] Caps & Alerts: cap $0 cho cả 4 mục, bật email cảnh báo (19/12). Lifecycle trên web B2: tùy chọn (0.1 bước 4)
   - [x] MongoDB chạy, thấy `Connect success.` (0.2, thấy lúc chạy thử BE-1 ngày 19/12)
   - [x] 5 biến `PUBLIC_STORAGE_*` trên Vercel (0.3; kiểu Config vì Vercel không cho Secret với tiền tố `PUBLIC_`)
   - `kho-tai-lieu-static` chuyển sang nhánh (0.4): AI làm ở FE-1. Không cần cài `jq` hay chuẩn bị `test.pdf`, `test.mp4`: AI tự chạy phần Tự kiểm tra
 - [x] **BE-1** · Nền móng: cấu hình, nhận diện app, chờ DB, kết nối kho B2, đặt CORS, kiểm chứng B2
-- [ ] **BE-2** · Xin URL tải lên, hủy tệp, xem dung lượng đã dùng
+- [x] **BE-2** · Xin URL tải lên, hủy tệp, xem dung lượng đã dùng
 - [ ] **BE-3** · Tạo bài đăng
 - [ ] **BE-4** · Danh sách và chi tiết
 - [ ] **BE-5** · Sửa, xóa, đếm lượt xem và lượt tải
@@ -67,8 +67,9 @@ Cập nhật: 19/12/2026 · Backend: `social-media` (phần `/v1/public`) · Kh�
 | Backblaze B2 (số liệu tháng 12/2026) | |
 |---|---|
 | Lưu trữ | 10 GB đầu miễn phí, sau đó 6,95 USD/TB/tháng |
-| Tải xuống, xem video | Miễn phí tới **3 lần dung lượng lưu trung bình trong tháng**, vượt thì 0,01 USD/GB |
-| Lời gọi API (tải lên, HEAD, GET, xóa) | Miễn phí |
+| Tải xuống, xem video | Miễn phí tới **3 lần dung lượng lưu trung bình trong tháng**, vượt thì 0,01 USD/GB. **Tài khoản này đặt cap $0 nên tối đa 1 GB mỗi ngày** |
+| Lời gọi API | Tải lên, xóa: miễn phí. GET, HEAD (Class B) và liệt kê (Class C): mỗi loại 2.500 lượt/ngày với cap $0 |
+| Cap $0 (đặt ngày 19/12) | Vượt mức nào thì B2 chặn thao tác đó tới hết ngày, không trừ tiền, có email cảnh báo ở 75% và 100% |
 | Cỡ tối đa 1 lần PUT | 5 GB (tải theo từng phần thì tới 10 TB) |
 | Không hỗ trợ | Tải lên bằng `POST` có policy (presigned POST), ACL, tag. Vì vậy dùng presigned **PUT** |
 | CORS | Đặt được qua S3 API (`PutBucketCors`). Giao diện web chỉ có vài lựa chọn chia sẻ sẵn, không đủ cho trình duyệt tải lên |
@@ -76,7 +77,7 @@ Cập nhật: 19/12/2026 · Backend: `social-media` (phần `/v1/public`) · Kh�
 Hệ quả cho thiết kế:
 
 - Giới hạn mặc định ở mục 3.4 giữ **cả kho dưới 10 GB**.
-- Lượng tải xuống miễn phí tỉ lệ với dung lượng đang lưu: lưu 5 GB thì mỗi tháng được khoảng 15 GB tải xuống, cỡ 30 lượt xem trọn một video 500 MB. Bài giảng dài, nhiều người xem nên dùng link YouTube (bước MR-2).
+- Với cap $0, cả kho chỉ được **1 GB tải xuống mỗi ngày**: cỡ 2 lượt xem trọn một video 500 MB, hoặc vài trăm lượt tải một PDF vài MB. Bài giảng dài, nhiều người xem nên dùng link YouTube (bước MR-2). Thêm thẻ và nâng cap thì mức tải xuống miễn phí tăng lên 3 lần dung lượng đang lưu mỗi tháng.
 - Tài liệu GetObject của B2 **không liệt kê** tham số `response-content-disposition` (dùng để tải xuống đúng tên tệp gốc), nên BE-1 phải thử trên bucket thật; có phương án dự phòng ở mục 3.4.
 - Code viết theo chuẩn S3: sau này đổi sang Cloudflare R2 (tải xuống miễn phí không giới hạn), AWS S3... chỉ cần đổi 5 biến `PUBLIC_STORAGE_*` và đặt lại CORS.
 
@@ -239,6 +240,7 @@ Mã lỗi: 400 dữ liệu sai · 401 chưa đăng nhập hoặc token hết h�
   - `configs/publicUpload.config.ts`: đọc biến môi trường, định dạng, MIME, giới hạn, nhãn môn / loại / lớp
   - `helpers/publicApp.helper.ts`: danh sách app hợp lệ (viết giống `helpers/publicRedirect.helper.ts`)
   - `helpers/publicText.helper.ts`: bỏ dấu tiếng Việt (cả `đ` → `d`), escape regex
+  - `helpers/publicError.helper.ts` (BE-2): service ném `new PublicHttpError(status, message)`; controller đổi lỗi thành `{ status, message }` bằng `publicErrorHelper.toHttpError(error)` (lỗi MongoDB, kho → 503; lỗi khác → 500) và chỉ log lỗi 5xx
   - `models/publicUpload.model.ts`, `models/publicPost.model.ts`, `interfaces/publicPost.interface.ts`, `enums/publicPost.enum.ts`
   - `middlewares/public/app.middleware.ts` (`requireApp`), `middlewares/public/database.middleware.ts` (`requireDatabase`); thêm `optionalUser` vào `middlewares/public/auth.middleware.ts`
   - `services/public/storage.service.ts` (kho S3), `services/public/upload.service.ts`, `services/public/post.service.ts`
