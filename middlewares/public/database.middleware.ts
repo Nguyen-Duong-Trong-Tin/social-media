@@ -5,7 +5,9 @@ import database from "../../configs/database.config";
 
 // Chi cac API public can MongoDB (tai lieu & video) dung middleware nay.
 // AI chat va dang nhap Google khong dung, nen van chay khi database tam dung.
-const WAIT_TIMEOUT_MS = 5000;
+// Cho toi da 8 giay: Vercel khoi dong lai (cold start) thi request dau tien den luc dang ket noi;
+// van duoi gioi han 10 giay cua mot request tren Vercel.
+const WAIT_TIMEOUT_MS = 8000;
 const RECONNECT_INTERVAL_MS = 30 * 1000;
 
 const { connected, connecting } = mongoose.ConnectionStates;
@@ -18,16 +20,22 @@ mongoose.connection.on("connected", () => {
 });
 
 let lastReconnectAt = 0;
+// Lan goi database.connect() cua middleware nay chua xong
+let reconnecting = false;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Cho toi da timeoutMs khi mongoose dang ket noi; tra true neu da ket noi xong.
+// Cho toi da timeoutMs khi dang ket noi; tra true neu da ket noi xong.
 const waitForConnection = async (timeoutMs: number): Promise<boolean> => {
   const deadline = Date.now() + timeoutMs;
-  while (
-    mongoose.connection.readyState === connecting &&
-    Date.now() < deadline
-  ) {
+  while (Date.now() < deadline) {
+    const state = mongoose.connection.readyState;
+    if (state === connected) {
+      return true;
+    }
+    if (state !== connecting && !reconnecting) {
+      return false;
+    }
     await sleep(100);
   }
   return mongoose.connection.readyState === connected;
@@ -37,12 +45,16 @@ const waitForConnection = async (timeoutMs: number): Promise<boolean> => {
 // toi da 1 lan moi 30 giay.
 const reconnect = () => {
   const now = Date.now();
-  if (hasConnected || now - lastReconnectAt < RECONNECT_INTERVAL_MS) {
+  if (hasConnected || reconnecting || now - lastReconnectAt < RECONNECT_INTERVAL_MS) {
     return;
   }
 
   lastReconnectAt = now;
-  database.connect();
+  reconnecting = true;
+  // database.connect tu bat loi, promise luon xong
+  database.connect().finally(() => {
+    reconnecting = false;
+  });
 };
 
 const requireDatabase = async (
@@ -50,18 +62,15 @@ const requireDatabase = async (
   res: Response,
   next: NextFunction,
 ) => {
-  const state = mongoose.connection.readyState;
-
-  if (state === connected) {
-    return next();
+  if (mongoose.connection.readyState !== connected) {
+    if (mongoose.connection.readyState !== connecting) {
+      reconnect();
+    }
+    await waitForConnection(WAIT_TIMEOUT_MS);
   }
 
-  if (state === connecting) {
-    if (await waitForConnection(WAIT_TIMEOUT_MS)) {
-      return next();
-    }
-  } else {
-    reconnect();
+  if (mongoose.connection.readyState === connected) {
+    return next();
   }
 
   return res.status(503).json({

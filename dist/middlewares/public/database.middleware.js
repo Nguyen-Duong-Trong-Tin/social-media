@@ -16,7 +16,9 @@ const mongoose_1 = __importDefault(require("mongoose"));
 const database_config_1 = __importDefault(require("../../configs/database.config"));
 // Chi cac API public can MongoDB (tai lieu & video) dung middleware nay.
 // AI chat va dang nhap Google khong dung, nen van chay khi database tam dung.
-const WAIT_TIMEOUT_MS = 5000;
+// Cho toi da 8 giay: Vercel khoi dong lai (cold start) thi request dau tien den luc dang ket noi;
+// van duoi gioi han 10 giay cua mot request tren Vercel.
+const WAIT_TIMEOUT_MS = 8000;
 const RECONNECT_INTERVAL_MS = 30 * 1000;
 const { connected, connecting } = mongoose_1.default.ConnectionStates;
 // Da tung ket noi thanh cong thi driver MongoDB tu ket noi lai khi mat mang,
@@ -26,12 +28,20 @@ mongoose_1.default.connection.on("connected", () => {
     hasConnected = true;
 });
 let lastReconnectAt = 0;
+// Lan goi database.connect() cua middleware nay chua xong
+let reconnecting = false;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-// Cho toi da timeoutMs khi mongoose dang ket noi; tra true neu da ket noi xong.
+// Cho toi da timeoutMs khi dang ket noi; tra true neu da ket noi xong.
 const waitForConnection = (timeoutMs) => __awaiter(void 0, void 0, void 0, function* () {
     const deadline = Date.now() + timeoutMs;
-    while (mongoose_1.default.connection.readyState === connecting &&
-        Date.now() < deadline) {
+    while (Date.now() < deadline) {
+        const state = mongoose_1.default.connection.readyState;
+        if (state === connected) {
+            return true;
+        }
+        if (state !== connecting && !reconnecting) {
+            return false;
+        }
         yield sleep(100);
     }
     return mongoose_1.default.connection.readyState === connected;
@@ -40,24 +50,25 @@ const waitForConnection = (timeoutMs) => __awaiter(void 0, void 0, void 0, funct
 // toi da 1 lan moi 30 giay.
 const reconnect = () => {
     const now = Date.now();
-    if (hasConnected || now - lastReconnectAt < RECONNECT_INTERVAL_MS) {
+    if (hasConnected || reconnecting || now - lastReconnectAt < RECONNECT_INTERVAL_MS) {
         return;
     }
     lastReconnectAt = now;
-    database_config_1.default.connect();
+    reconnecting = true;
+    // database.connect tu bat loi, promise luon xong
+    database_config_1.default.connect().finally(() => {
+        reconnecting = false;
+    });
 };
 const requireDatabase = (_req, res, next) => __awaiter(void 0, void 0, void 0, function* () {
-    const state = mongoose_1.default.connection.readyState;
-    if (state === connected) {
-        return next();
-    }
-    if (state === connecting) {
-        if (yield waitForConnection(WAIT_TIMEOUT_MS)) {
-            return next();
+    if (mongoose_1.default.connection.readyState !== connected) {
+        if (mongoose_1.default.connection.readyState !== connecting) {
+            reconnect();
         }
+        yield waitForConnection(WAIT_TIMEOUT_MS);
     }
-    else {
-        reconnect();
+    if (mongoose_1.default.connection.readyState === connected) {
+        return next();
     }
     return res.status(503).json({
         status: false,
