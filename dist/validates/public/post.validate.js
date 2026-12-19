@@ -233,6 +233,17 @@ const create = (req, res, next) => runParser(res, next, () => {
         thumbnail });
     res.locals.postInput = input;
 });
+// PATCH /v1/public/posts/:id. Truong nao cung tuy chon; khong sua tep, kind, durationSec.
+// Chua biet bai la tai lieu hay video nen kiem tra theo luat tai lieu (du nhat);
+// service bo docType, hasAnswer neu bai la video. Ket qua dat vao res.locals.postPatch.
+const update = (req, res, next) => runParser(res, next, () => {
+    const body = (req.body || {});
+    const patch = parsePostInfo(body, publicPost_enum_1.EPublicPostKind.document, true);
+    if (!Object.keys(patch).length) {
+        fail("Nothing to update");
+    }
+    res.locals.postPatch = patch;
+});
 // Gia tri dau tien cua 1 tham so query (gui lap ?a=1&a=2 thi Express tra mang); khong phai chuoi thi "".
 const firstQuery = (value) => {
     const first = Array.isArray(value) ? value[0] : value;
@@ -296,6 +307,7 @@ const isPostId = (id) => typeof id === "string" && OBJECT_ID.test(id);
 const postValidate = {
     parsePostInfo,
     create,
+    update,
     list,
     isPostId,
 };

@@ -25,7 +25,7 @@ Cập nhật: 19/12/2026 · Backend: `social-media` (phần `/v1/public`) · Kh�
 - [x] **BE-2** · Xin URL tải lên, hủy tệp, xem dung lượng đã dùng
 - [x] **BE-3** · Tạo bài đăng *(19/12, chạy thử thật trên B2 + Atlas: đạt hết. `toListItem(post)` không cần viewer; BE-5 dùng lại `postValidate.parsePostInfo(body, kind, partial)` để sửa bài)*
 - [x] **BE-4** · Danh sách và chi tiết *(19/12, chạy thử thật: đạt hết. `grade`, `docType` cũng nhận nhiều giá trị; BE-5 dùng lại `postService.findVisible(app, id, viewer)` cho luật 404)*
-- [ ] **BE-5** · Sửa, xóa, đếm lượt xem và lượt tải
+- [x] **BE-5** · Sửa, xóa, đếm lượt xem và lượt tải *(19/12, chạy thử thật: đạt hết. Tệp xóa lỗi trên kho giữ `used` trong `publicUploads` để vẫn tính dung lượng; `attachment` đếm từ 0)*
 - [ ] **BE-6** · Viết tài liệu API, rà soát backend, deploy
 - [ ] **FE-1** · `api.js`: gửi tên app, hàm tải tệp có %, quay lại trang cũ sau đăng nhập
 - [ ] **FE-2** · Trang đăng: chọn loại, kéo thả, thanh %, hủy tệp
@@ -221,7 +221,7 @@ Gốc `/v1/public`. Mọi endpoint dưới đây cần header `X-App-Name`. Cộ
 | PATCH | `/posts/:id` | có (chủ bài) | Sửa thông tin, không đổi tệp |
 | DELETE | `/posts/:id` | có (chủ bài) | Xóa mềm bài, xóa hẳn tệp trong kho |
 | POST | `/posts/:id/view` | không | +1 lượt xem (frontend gọi 1 lần mỗi phiên) |
-| POST | `/posts/:id/download` | tùy | Kiểm tra quyền tải, +1 lượt tải, trả `{ url, fileName, size }` (cách tải: mục 3.4) |
+| POST | `/posts/:id/download` | tùy | Kiểm tra quyền tải, +1 lượt tải, trả `{ url, fileName, size }` (cách tải: mục 3.4). `?attachment=0` = tài liệu kèm thứ nhất |
 
 Query của `GET /posts`: `kind`, `subject`, `grade`, `docType`, `ext` (4 tham số này nhận nhiều giá trị cách nhau dấu phẩy, ví dụ `grade=11,12`; giá trị sai thì bỏ qua), `hasAnswer=1`, `q` (tìm không dấu, mọi từ đều phải khớp), `sort` = `newest` | `views` | `downloads` (mặc định `newest`), `page` (mặc định 1), `limit` (mặc định 12, tối đa 50), `mine=1`, `exclude=<id>`.
 

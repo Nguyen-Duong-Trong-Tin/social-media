@@ -64,9 +64,73 @@ const detail = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
         return sendError(res, "detail", error);
     }
 });
+// PATCH /v1/public/posts/:id
+const update = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    try {
+        const data = yield post_service_1.default.update({
+            app: res.locals.publicApp,
+            id: req.params.id,
+            user: res.locals.publicUser,
+            patch: res.locals.postPatch,
+        });
+        return res.json({ status: true, message: "OK", data });
+    }
+    catch (error) {
+        return sendError(res, "update", error);
+    }
+});
+// DELETE /v1/public/posts/:id
+const remove = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    try {
+        const data = yield post_service_1.default.remove({
+            app: res.locals.publicApp,
+            id: req.params.id,
+            user: res.locals.publicUser,
+        });
+        return res.json({ status: true, message: "OK", data });
+    }
+    catch (error) {
+        return sendError(res, "delete", error);
+    }
+});
+// POST /v1/public/posts/:id/view
+const addView = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    try {
+        const data = yield post_service_1.default.addView({
+            app: res.locals.publicApp,
+            id: req.params.id,
+        });
+        return res.json({ status: true, message: "OK", data });
+    }
+    catch (error) {
+        return sendError(res, "view", error);
+    }
+});
+// POST /v1/public/posts/:id/download?attachment=<so thu tu>
+const download = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    try {
+        const attachment = Array.isArray(req.query.attachment)
+            ? req.query.attachment[0]
+            : req.query.attachment;
+        const data = yield post_service_1.default.download({
+            app: res.locals.publicApp,
+            id: req.params.id,
+            viewer: res.locals.publicUser || null,
+            attachment,
+        });
+        return res.json({ status: true, message: "OK", data });
+    }
+    catch (error) {
+        return sendError(res, "download", error);
+    }
+});
 const postController = {
     create,
     list,
     detail,
+    update,
+    remove,
+    addView,
+    download,
 };
 exports.default = postController;

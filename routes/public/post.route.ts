@@ -13,10 +13,34 @@ const { requireUser, optionalUser } = publicAuthMiddleware;
 const { requireDatabase } = publicDatabaseMiddleware;
 
 const createRateLimit = rateLimit({ windowMs: 60 * 1000, max: 20 });
+const viewRateLimit = rateLimit({ windowMs: 60 * 1000, max: 60 });
+const downloadRateLimit = rateLimit({ windowMs: 60 * 1000, max: 30 });
 
 router.get("/", requireApp, optionalUser, postValidate.list, requireDatabase, postController.list);
 
 router.get("/:id", requireApp, optionalUser, requireDatabase, postController.detail);
+
+router.patch(
+  "/:id",
+  requireApp,
+  requireUser,
+  postValidate.update,
+  requireDatabase,
+  postController.update,
+);
+
+router.delete("/:id", requireApp, requireUser, requireDatabase, postController.remove);
+
+router.post("/:id/view", viewRateLimit, requireApp, requireDatabase, postController.addView);
+
+router.post(
+  "/:id/download",
+  downloadRateLimit,
+  requireApp,
+  optionalUser,
+  requireDatabase,
+  postController.download,
+);
 
 router.post(
   "/",

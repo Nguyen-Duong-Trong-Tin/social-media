@@ -280,10 +280,111 @@ const findVisible = (app, id, viewer) => __awaiter(void 0, void 0, void 0, funct
 });
 // GET /posts/:id
 const detail = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, id, viewer, }) { return toDetail(yield findVisible(app, id, viewer), viewer); });
+// Bai cua chinh nguoi dang nhap: khong thay (luat 404 o tren) -> 404, khong phai chu bai -> 403
+const findOwned = (app, id, user) => __awaiter(void 0, void 0, void 0, function* () {
+    const post = yield findVisible(app, id, user);
+    if (post.owner.id !== user.id) {
+        throw new publicError_helper_1.PublicHttpError(403, "You are not the owner of this post");
+    }
+    return post;
+});
+// PATCH /posts/:id: sua thong tin, khong doi tep. Tinh lai searchText.
+const update = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, id, user, patch, }) {
+    var _b, _c;
+    const post = yield findOwned(app, id, user);
+    const changes = Object.assign({}, patch);
+    if (post.kind === publicPost_enum_1.EPublicPostKind.video) {
+        // docType, hasAnswer chi cho tai lieu
+        delete changes.docType;
+        delete changes.hasAnswer;
+    }
+    if (changes.title !== undefined || changes.tags !== undefined) {
+        const title = (_b = changes.title) !== null && _b !== void 0 ? _b : post.title;
+        const tags = (_c = changes.tags) !== null && _c !== void 0 ? _c : post.tags;
+        changes.searchText = publicText_helper_1.default.normalize([title, ...tags, post.owner.name].join(" "));
+    }
+    const updated = (yield publicPost_model_1.default.findOneAndUpdate({ _id: post._id, app, deleted: false, "owner.id": user.id }, { $set: changes }, { new: true }).lean());
+    if (!updated) {
+        throw new publicError_helper_1.PublicHttpError(404, "Post not found");
+    }
+    return toDetail(updated, user);
+});
+// DELETE /posts/:id: xoa mem bai, xoa han tep trong kho, chuyen publicUploads cua bai sang deleted.
+// Loi khi xoa trong kho chi ghi log; tep xoa loi giu nguyen trang thai de van tinh vao dung luong da dung.
+const remove = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, id, user }) {
+    const post = yield findOwned(app, id, user);
+    const result = yield publicPost_model_1.default.updateOne({ _id: post._id, app, deleted: false, "owner.id": user.id }, { deleted: true, deletedAt: new Date() });
+    if (result.modifiedCount !== 1) {
+        throw new publicError_helper_1.PublicHttpError(404, "Post not found");
+    }
+    const keys = [
+        post.file.key,
+        ...post.attachments.map((attachment) => attachment.key),
+        ...(post.thumbnail ? [post.thumbnail.key] : []),
+    ];
+    let deletedKeys = [];
+    try {
+        const { deleted, failed } = yield storage_service_1.default.deleteObjects(keys);
+        deletedKeys = deleted;
+        if (failed.length) {
+            console.error("Public post delete: files left in storage:", failed);
+        }
+    }
+    catch (error) {
+        console.error("Public post delete: storage error:", error);
+    }
+    if (deletedKeys.length) {
+        yield publicUpload_model_1.default.updateMany({ app, postId: String(post._id), key: { $in: deletedKeys } }, { status: publicPost_enum_1.EPublicUploadStatus.deleted });
+    }
+    return { id: String(post._id) };
+});
+// POST /posts/:id/view: +1 luot xem, chi voi bai public chua xoa. Khong doi updatedAt.
+const addView = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, id }) {
+    if (!post_validate_1.default.isPostId(id)) {
+        throw new publicError_helper_1.PublicHttpError(404, "Post not found");
+    }
+    const post = (yield publicPost_model_1.default.findOneAndUpdate({ _id: id, app, deleted: false, visibility: publicPost_enum_1.EPublicPostVisibility.public }, { $inc: { "stats.views": 1 } }, { new: true, timestamps: false, projection: { stats: 1 } }).lean());
+    if (!post) {
+        throw new publicError_helper_1.PublicHttpError(404, "Post not found");
+    }
+    return { views: post.stats.views };
+});
+// POST /posts/:id/download: kiem tra quyen tai, +1 luot tai, tra URL tai xuong 10 phut (muc 3.4).
+// attachment: so thu tu tai lieu kem (bat dau tu 0); khong gui = tep chinh.
+const download = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, id, viewer, attachment, }) {
+    const post = yield findVisible(app, id, viewer);
+    const isOwner = Boolean(viewer && viewer.id === post.owner.id);
+    if (!post.allowDownload && !isOwner) {
+        throw new publicError_helper_1.PublicHttpError(403, "The owner does not allow downloads");
+    }
+    let file = post.file;
+    if (attachment !== undefined && attachment !== "") {
+        const raw = typeof attachment === "string" ? attachment.trim() : "";
+        const found = /^\d{1,2}$/.test(raw) ? post.attachments[Number(raw)] : undefined;
+        if (!found) {
+            throw new publicError_helper_1.PublicHttpError(404, "Attachment not found");
+        }
+        file = found;
+    }
+    if (!storage_service_1.default.isConfigured()) {
+        throw new publicError_helper_1.PublicHttpError(503, "File storage is not configured");
+    }
+    const url = yield storage_service_1.default.createDownloadUrl({
+        key: file.key,
+        fileName: file.name,
+        expiresIn: publicUpload_config_1.default.URL_EXPIRES_IN.download,
+    });
+    yield publicPost_model_1.default.updateOne({ _id: post._id, deleted: false }, { $inc: { "stats.downloads": 1 } }, { timestamps: false });
+    return { url, fileName: file.name, size: file.size };
+});
 const postService = {
     create,
     list,
     detail,
+    update,
+    remove,
+    addView,
+    download,
     findVisible,
     toListItem,
     toDetail,

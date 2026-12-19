@@ -14,6 +14,7 @@ import PublicPostModel from "../../models/publicPost.model";
 import PublicUploadModel from "../../models/publicUpload.model";
 import { PublicUser } from "../../utils/publicToken.util";
 import postValidate, {
+  PublicPostInfo,
   PublicPostInput,
   PublicPostListQuery,
   PublicPostSort,
@@ -367,10 +368,161 @@ const detail = async ({
   viewer: PublicUser | null;
 }) => toDetail(await findVisible(app, id, viewer), viewer);
 
+// Bai cua chinh nguoi dang nhap: khong thay (luat 404 o tren) -> 404, khong phai chu bai -> 403
+const findOwned = async (app: string, id: unknown, user: PublicUser) => {
+  const post = await findVisible(app, id, user);
+  if (post.owner.id !== user.id) {
+    throw new PublicHttpError(403, "You are not the owner of this post");
+  }
+  return post;
+};
+
+// PATCH /posts/:id: sua thong tin, khong doi tep. Tinh lai searchText.
+const update = async ({
+  app,
+  id,
+  user,
+  patch,
+}: {
+  app: string;
+  id: unknown;
+  user: PublicUser;
+  patch: Partial<PublicPostInfo>;
+}) => {
+  const post = await findOwned(app, id, user);
+
+  const changes: Partial<PublicPostInfo> & { searchText?: string } = { ...patch };
+  if (post.kind === EPublicPostKind.video) {
+    // docType, hasAnswer chi cho tai lieu
+    delete changes.docType;
+    delete changes.hasAnswer;
+  }
+  if (changes.title !== undefined || changes.tags !== undefined) {
+    const title = changes.title ?? post.title;
+    const tags = changes.tags ?? post.tags;
+    changes.searchText = publicTextHelper.normalize([title, ...tags, post.owner.name].join(" "));
+  }
+
+  const updated = (await PublicPostModel.findOneAndUpdate(
+    { _id: post._id, app, deleted: false, "owner.id": user.id },
+    { $set: changes },
+    { new: true },
+  ).lean()) as IPublicPost | null;
+  if (!updated) {
+    throw new PublicHttpError(404, "Post not found");
+  }
+  return toDetail(updated, user);
+};
+
+// DELETE /posts/:id: xoa mem bai, xoa han tep trong kho, chuyen publicUploads cua bai sang deleted.
+// Loi khi xoa trong kho chi ghi log; tep xoa loi giu nguyen trang thai de van tinh vao dung luong da dung.
+const remove = async ({ app, id, user }: { app: string; id: unknown; user: PublicUser }) => {
+  const post = await findOwned(app, id, user);
+
+  const result = await PublicPostModel.updateOne(
+    { _id: post._id, app, deleted: false, "owner.id": user.id },
+    { deleted: true, deletedAt: new Date() },
+  );
+  if (result.modifiedCount !== 1) {
+    throw new PublicHttpError(404, "Post not found");
+  }
+
+  const keys = [
+    post.file.key,
+    ...post.attachments.map((attachment) => attachment.key),
+    ...(post.thumbnail ? [post.thumbnail.key] : []),
+  ];
+  let deletedKeys: string[] = [];
+  try {
+    const { deleted, failed } = await storageService.deleteObjects(keys);
+    deletedKeys = deleted;
+    if (failed.length) {
+      console.error("Public post delete: files left in storage:", failed);
+    }
+  } catch (error) {
+    console.error("Public post delete: storage error:", error);
+  }
+
+  if (deletedKeys.length) {
+    await PublicUploadModel.updateMany(
+      { app, postId: String(post._id), key: { $in: deletedKeys } },
+      { status: EPublicUploadStatus.deleted },
+    );
+  }
+  return { id: String(post._id) };
+};
+
+// POST /posts/:id/view: +1 luot xem, chi voi bai public chua xoa. Khong doi updatedAt.
+const addView = async ({ app, id }: { app: string; id: unknown }) => {
+  if (!postValidate.isPostId(id)) {
+    throw new PublicHttpError(404, "Post not found");
+  }
+
+  const post = (await PublicPostModel.findOneAndUpdate(
+    { _id: id, app, deleted: false, visibility: EPublicPostVisibility.public },
+    { $inc: { "stats.views": 1 } },
+    { new: true, timestamps: false, projection: { stats: 1 } },
+  ).lean()) as Pick<IPublicPost, "stats"> | null;
+  if (!post) {
+    throw new PublicHttpError(404, "Post not found");
+  }
+  return { views: post.stats.views };
+};
+
+// POST /posts/:id/download: kiem tra quyen tai, +1 luot tai, tra URL tai xuong 10 phut (muc 3.4).
+// attachment: so thu tu tai lieu kem (bat dau tu 0); khong gui = tep chinh.
+const download = async ({
+  app,
+  id,
+  viewer,
+  attachment,
+}: {
+  app: string;
+  id: unknown;
+  viewer: PublicUser | null;
+  attachment?: unknown;
+}) => {
+  const post = await findVisible(app, id, viewer);
+  const isOwner = Boolean(viewer && viewer.id === post.owner.id);
+  if (!post.allowDownload && !isOwner) {
+    throw new PublicHttpError(403, "The owner does not allow downloads");
+  }
+
+  let file: IPublicPostFile = post.file;
+  if (attachment !== undefined && attachment !== "") {
+    const raw = typeof attachment === "string" ? attachment.trim() : "";
+    const found = /^\d{1,2}$/.test(raw) ? post.attachments[Number(raw)] : undefined;
+    if (!found) {
+      throw new PublicHttpError(404, "Attachment not found");
+    }
+    file = found;
+  }
+
+  if (!storageService.isConfigured()) {
+    throw new PublicHttpError(503, "File storage is not configured");
+  }
+  const url = await storageService.createDownloadUrl({
+    key: file.key,
+    fileName: file.name,
+    expiresIn: publicUploadConfig.URL_EXPIRES_IN.download,
+  });
+
+  await PublicPostModel.updateOne(
+    { _id: post._id, deleted: false },
+    { $inc: { "stats.downloads": 1 } },
+    { timestamps: false },
+  );
+  return { url, fileName: file.name, size: file.size };
+};
+
 const postService = {
   create,
   list,
   detail,
+  update,
+  remove,
+  addView,
+  download,
   findVisible,
   toListItem,
   toDetail,
