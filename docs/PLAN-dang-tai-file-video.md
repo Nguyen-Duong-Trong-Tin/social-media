@@ -19,7 +19,7 @@ Cập nhật: 19/12/2026 · Backend: `social-media` (phần `/v1/public`) · Kh�
   - [x] Bucket đang Private (BE-1 kiểm tra 19/12: đọc không kèm key → 401); CORS đã đặt bằng key trong `.env`
   - [ ] Caps & Alerts; Lifecycle "Keep only the last version of the file" (0.1)
   - [x] MongoDB chạy, thấy `Connect success.` (0.2, thấy lúc chạy thử BE-1 ngày 19/12)
-  - [ ] 5 biến `PUBLIC_STORAGE_*` trên Vercel (0.3)
+  - [x] 5 biến `PUBLIC_STORAGE_*` trên Vercel (0.3; kiểu Config vì Vercel không cho Secret với tiền tố `PUBLIC_`)
   - [ ] `kho-tai-lieu-static` chuyển sang nhánh (0.4); cài `jq`; để sẵn `test.pdf`, `test.mp4` (0.5)
 - [x] **BE-1** · Nền móng: cấu hình, nhận diện app, chờ DB, kết nối kho B2, đặt CORS, kiểm chứng B2
 - [ ] **BE-2** · Xin URL tải lên, hủy tệp, xem dung lượng đã dùng
@@ -308,7 +308,7 @@ Dùng lại `DATABASE_URL`, `TOKEN_SECRET` / `PUBLIC_TOKEN_SECRET` đang có.
 ### 0.3 Khai báo biến môi trường (mục 3.7)
 
 - Máy này: 5 biến `PUBLIC_STORAGE_*` đã có trong `social-media/.env`. Các biến còn lại ở mục 3.7 đều có mặc định, chỉ khai khi muốn đổi.
-- Bản thật: Vercel → Project `social-media` → Settings → Environment Variables → thêm 5 biến `PUBLIC_STORAGE_*` (copy từ `.env`), xong thì Redeploy.
+- Bản thật: Vercel → Project `social-media` → Settings → Environment Variables → thêm 5 biến `PUBLIC_STORAGE_*` (copy từ `.env`), xong thì Redeploy. Chọn kiểu **Config**: Vercel không cho kiểu Secret với tên bắt đầu bằng `PUBLIC_` (tiền tố "công khai" của SvelteKit, Astro). Với backend Express này biến không lộ ra trình duyệt, Config chỉ khác ở chỗ thành viên project Vercel đọc được giá trị. Chọn cả môi trường Preview để bản deploy của nhánh `feature/public-upload` cũng có biến.
 
 ### 0.4 Nhánh làm việc
 
