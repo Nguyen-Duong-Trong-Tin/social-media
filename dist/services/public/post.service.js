@@ -21,6 +21,7 @@ const publicPost_model_1 = __importDefault(require("../../models/publicPost.mode
 const publicUpload_model_1 = __importDefault(require("../../models/publicUpload.model"));
 const post_validate_1 = __importDefault(require("../../validates/public/post.validate"));
 const storage_service_1 = __importDefault(require("./storage.service"));
+const upload_service_1 = __importDefault(require("./upload.service"));
 const FILE_NOT_FOUND = "File not found or already used, please upload again";
 // Tep trong yeu cau: tep chinh, tai lieu kem, anh bia (muc 3.1 buoc 3)
 const listClaims = (input) => {
@@ -69,7 +70,7 @@ const checkFiles = (app, ownerId, claims) => __awaiter(void 0, void 0, void 0, f
         const maxBytes = publicUpload_config_1.default.getMaxBytes(claim.purpose);
         if (head.size > maxBytes) {
             yield storage_service_1.default.deleteObjects([claim.key]);
-            yield publicUpload_model_1.default.updateOne({ _id: upload._id }, { status: publicPost_enum_1.EPublicUploadStatus.deleted, size: head.size });
+            yield upload_service_1.default.markDeleted({ _id: upload._id }, { size: head.size });
             throw new publicError_helper_1.PublicHttpError(400, `File ${upload.name} is too large, please upload again`);
         }
         if (head.size !== upload.size) {
@@ -310,7 +311,7 @@ const update = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, id, use
     return toDetail(updated, user);
 });
 // DELETE /posts/:id: xoa mem bai, xoa han tep trong kho, chuyen publicUploads cua bai sang deleted.
-// Loi khi xoa trong kho chi ghi log; tep xoa loi giu nguyen trang thai de van tinh vao dung luong da dung.
+// Loi khi xoa trong kho chi ghi log; tep xoa loi se duoc xoa lai sau (uploadService.purgeDeleted).
 const remove = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, id, user }) {
     const post = yield findOwned(app, id, user);
     const result = yield publicPost_model_1.default.updateOne({ _id: post._id, app, deleted: false, "owner.id": user.id }, { deleted: true, deletedAt: new Date() });
@@ -322,20 +323,20 @@ const remove = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, id, use
         ...post.attachments.map((attachment) => attachment.key),
         ...(post.thumbnail ? [post.thumbnail.key] : []),
     ];
-    let deletedKeys = [];
     try {
-        const { deleted, failed } = yield storage_service_1.default.deleteObjects(keys);
-        deletedKeys = deleted;
+        const { failed } = yield storage_service_1.default.deleteObjects(keys);
         if (failed.length) {
-            console.error("Public post delete: files left in storage:", failed);
+            console.error("Public post delete: files left in storage, will retry later:", failed);
         }
     }
     catch (error) {
-        console.error("Public post delete: storage error:", error);
+        console.error("Public post delete: storage error, will retry later:", error);
     }
-    if (deletedKeys.length) {
-        yield publicUpload_model_1.default.updateMany({ app, postId: String(post._id), key: { $in: deletedKeys } }, { status: publicPost_enum_1.EPublicUploadStatus.deleted });
-    }
+    yield upload_service_1.default.markDeleted({
+        app,
+        postId: String(post._id),
+        status: publicPost_enum_1.EPublicUploadStatus.used,
+    });
     return { id: String(post._id) };
 });
 // POST /posts/:id/view: +1 luot xem, chi voi bai public chua xoa. Khong doi updatedAt.

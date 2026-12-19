@@ -20,6 +20,7 @@ import postValidate, {
   PublicPostSort,
 } from "../../validates/public/post.validate";
 import storageService from "./storage.service";
+import uploadService from "./upload.service";
 
 const FILE_NOT_FOUND = "File not found or already used, please upload again";
 
@@ -91,10 +92,7 @@ const checkFiles = async (app: string, ownerId: string, claims: FileClaim[]): Pr
     const maxBytes = publicUploadConfig.getMaxBytes(claim.purpose);
     if (head.size > maxBytes) {
       await storageService.deleteObjects([claim.key]);
-      await PublicUploadModel.updateOne(
-        { _id: upload._id },
-        { status: EPublicUploadStatus.deleted, size: head.size },
-      );
+      await uploadService.markDeleted({ _id: upload._id }, { size: head.size });
       throw new PublicHttpError(400, `File ${upload.name} is too large, please upload again`);
     }
 
@@ -415,7 +413,7 @@ const update = async ({
 };
 
 // DELETE /posts/:id: xoa mem bai, xoa han tep trong kho, chuyen publicUploads cua bai sang deleted.
-// Loi khi xoa trong kho chi ghi log; tep xoa loi giu nguyen trang thai de van tinh vao dung luong da dung.
+// Loi khi xoa trong kho chi ghi log; tep xoa loi se duoc xoa lai sau (uploadService.purgeDeleted).
 const remove = async ({ app, id, user }: { app: string; id: unknown; user: PublicUser }) => {
   const post = await findOwned(app, id, user);
 
@@ -432,23 +430,20 @@ const remove = async ({ app, id, user }: { app: string; id: unknown; user: Publi
     ...post.attachments.map((attachment) => attachment.key),
     ...(post.thumbnail ? [post.thumbnail.key] : []),
   ];
-  let deletedKeys: string[] = [];
   try {
-    const { deleted, failed } = await storageService.deleteObjects(keys);
-    deletedKeys = deleted;
+    const { failed } = await storageService.deleteObjects(keys);
     if (failed.length) {
-      console.error("Public post delete: files left in storage:", failed);
+      console.error("Public post delete: files left in storage, will retry later:", failed);
     }
   } catch (error) {
-    console.error("Public post delete: storage error:", error);
+    console.error("Public post delete: storage error, will retry later:", error);
   }
 
-  if (deletedKeys.length) {
-    await PublicUploadModel.updateMany(
-      { app, postId: String(post._id), key: { $in: deletedKeys } },
-      { status: EPublicUploadStatus.deleted },
-    );
-  }
+  await uploadService.markDeleted({
+    app,
+    postId: String(post._id),
+    status: EPublicUploadStatus.used,
+  });
   return { id: String(post._id) };
 };
 

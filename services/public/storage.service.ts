@@ -7,7 +7,8 @@ import {
   S3Client,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-const slug = require("slug");
+// Thu vien slug khong kem kieu TypeScript
+const slug: (text: string, options?: { fallback?: boolean }) => string = require("slug");
 
 import publicUploadConfig from "../../configs/publicUpload.config";
 import { PublicHttpError } from "../../helpers/publicError.helper";
@@ -97,7 +98,7 @@ const toAsciiFileName = (fileName: string): string => {
   const ext = publicUploadConfig.getExt(fileName);
   const base = ext ? fileName.slice(0, fileName.length - ext.length - 1) : fileName;
   const name =
-    (slug(base, { fallback: false }) as string)
+    slug(base, { fallback: false })
       .slice(0, MAX_NAME_LENGTH)
       .replace(/^-+|-+$/g, "") || "tep";
 

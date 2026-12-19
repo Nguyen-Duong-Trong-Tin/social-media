@@ -46,6 +46,35 @@ const sumSize = (...args_1) => __awaiter(void 0, [...args_1], void 0, function* 
     return (result === null || result === void 0 ? void 0 : result.total) || 0;
 });
 const getUsedBytes = (app, ownerId) => sumSize({ app, ownerId });
+// Moc xoa lai tep da xoa: sau khi URL tai len (ky luc xin URL) chac chan het han, chua them 5 phut.
+const getCleanAfter = () => new Date(Date.now() + (publicUpload_config_1.default.URL_EXPIRES_IN.upload + 5 * 60) * 1000);
+// Danh dau cac tep la deleted va hen xoa lai tren kho (xem cleanAfter trong model).
+const markDeleted = (filter, extra = {}) => publicUpload_model_1.default.updateMany(filter, Object.assign(Object.assign({}, extra), { status: publicPost_enum_1.EPublicUploadStatus.deleted, cleanAfter: getCleanAfter() }));
+const PURGE_BATCH = 10;
+// Xoa lai tren kho cac tep deleted da toi moc cleanAfter (moi app). Goi moi lan xin URL tai len,
+// vi chi luc do kho moi tang dung luong. Loi thi chi ghi log, lan sau thu lai.
+const purgeDeleted = () => __awaiter(void 0, void 0, void 0, function* () {
+    try {
+        const uploads = yield publicUpload_model_1.default.find({
+            status: publicPost_enum_1.EPublicUploadStatus.deleted,
+            cleanAfter: { $lte: new Date() },
+        })
+            .sort({ cleanAfter: 1 })
+            .limit(PURGE_BATCH)
+            .select({ key: 1 })
+            .lean();
+        if (!uploads.length) {
+            return;
+        }
+        const { deleted } = yield storage_service_1.default.deleteObjects(uploads.map((upload) => upload.key));
+        if (deleted.length) {
+            yield publicUpload_model_1.default.updateMany({ key: { $in: deleted }, status: publicPost_enum_1.EPublicUploadStatus.deleted }, { cleanAfter: null });
+        }
+    }
+    catch (error) {
+        console.error("Public upload purge error:", error);
+    }
+});
 // POST /uploads/sign: kiem tra quyen, dinh dang, dung luong, han muc; ghi publicUploads (pending); ky URL PUT.
 const sign = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, user, purpose, fileName, size, }) {
     if (!storage_service_1.default.isConfigured()) {
@@ -64,21 +93,13 @@ const sign = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, user, pur
     if (size > maxBytes) {
         throw new publicError_helper_1.PublicHttpError(413, `File is too large: maximum ${formatMb(maxBytes)} for ${purpose}`);
     }
-    const quotaBytes = publicUpload_config_1.default.getQuotaBytes();
-    if (quotaBytes !== null) {
-        const usedBytes = yield getUsedBytes(app, user.id);
-        if (usedBytes + size > quotaBytes) {
-            throw new publicError_helper_1.PublicHttpError(413, `Upload quota exceeded: used ${formatMb(usedBytes)} of ${formatMb(quotaBytes)}`);
-        }
-    }
-    const totalQuotaBytes = publicUpload_config_1.default.getTotalQuotaBytes();
-    if (totalQuotaBytes !== null && (yield sumSize()) + size > totalQuotaBytes) {
-        throw new publicError_helper_1.PublicHttpError(413, "Storage is full, please contact the administrator");
-    }
+    yield purgeDeleted();
     const key = createKey(app, purpose, name);
     const mimeType = publicUpload_config_1.default.getMimeType(ext);
     const expiresIn = publicUpload_config_1.default.URL_EXPIRES_IN.upload;
-    yield publicUpload_model_1.default.create({
+    // Ghi ban ghi truoc roi moi cong dung luong (da gom tep nay): nhieu request gui cung luc thi
+    // request cong sau luon thay ban ghi cua request truoc, nen khong cung lot qua han muc.
+    const record = yield publicUpload_model_1.default.create({
         app,
         ownerId: user.id,
         purpose,
@@ -90,21 +111,39 @@ const sign = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, user, pur
         status: publicPost_enum_1.EPublicUploadStatus.pending,
         postId: null,
     });
-    // Ky kem Content-Length: B2 tu choi (403) tep khac dung luong da khai (bang kiem chung muc 3.4)
-    const upload = yield storage_service_1.default.createUploadUrl({
-        key,
-        contentType: mimeType,
-        contentLength: size,
-        expiresIn,
-    });
-    return {
-        key,
-        uploadUrl: upload.url,
-        method: "PUT",
-        headers: upload.headers,
-        expiresIn,
-        maxBytes,
-    };
+    try {
+        const quotaBytes = publicUpload_config_1.default.getQuotaBytes();
+        if (quotaBytes !== null) {
+            const usedBytes = yield getUsedBytes(app, user.id);
+            if (usedBytes > quotaBytes) {
+                throw new publicError_helper_1.PublicHttpError(413, `Upload quota exceeded: used ${formatMb(usedBytes - size)} of ${formatMb(quotaBytes)}`);
+            }
+        }
+        const totalQuotaBytes = publicUpload_config_1.default.getTotalQuotaBytes();
+        if (totalQuotaBytes !== null && (yield sumSize()) > totalQuotaBytes) {
+            throw new publicError_helper_1.PublicHttpError(413, "Storage is full, please contact the administrator");
+        }
+        // Ky kem Content-Length: B2 tu choi (403) tep khac dung luong da khai (bang kiem chung muc 3.4)
+        const upload = yield storage_service_1.default.createUploadUrl({
+            key,
+            contentType: mimeType,
+            contentLength: size,
+            expiresIn,
+        });
+        return {
+            key,
+            uploadUrl: upload.url,
+            method: "PUT",
+            headers: upload.headers,
+            expiresIn,
+            maxBytes,
+        };
+    }
+    catch (error) {
+        // Chua tra URL nen chua co tep nao: xoa ban ghi de khong tinh dung luong
+        yield publicUpload_model_1.default.deleteOne({ _id: record._id }).catch(() => undefined);
+        throw error;
+    }
 });
 // DELETE /uploads: huy tep da tai len nhung chua dang (nut X, Huy).
 // Doi pending -> deleted truoc (co dieu kien), de tep khong bi xoa trong luc dang duoc dung de tao bai.
@@ -112,7 +151,7 @@ const cancel = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, user, k
     if (!storage_service_1.default.isConfigured()) {
         throw new publicError_helper_1.PublicHttpError(503, "File storage is not configured");
     }
-    const upload = yield publicUpload_model_1.default.findOneAndUpdate({ app, ownerId: user.id, key, status: publicPost_enum_1.EPublicUploadStatus.pending }, { status: publicPost_enum_1.EPublicUploadStatus.deleted }, { new: true });
+    const upload = yield publicUpload_model_1.default.findOneAndUpdate({ app, ownerId: user.id, key, status: publicPost_enum_1.EPublicUploadStatus.pending }, { status: publicPost_enum_1.EPublicUploadStatus.deleted, cleanAfter: getCleanAfter() }, { new: true });
     if (!upload) {
         const existing = yield publicUpload_model_1.default.findOne({ app, ownerId: user.id, key }).lean();
         if ((existing === null || existing === void 0 ? void 0 : existing.status) === publicPost_enum_1.EPublicUploadStatus.used) {
@@ -123,7 +162,7 @@ const cancel = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, user, k
     const { failed } = yield storage_service_1.default.deleteObjects([key]);
     if (failed.length) {
         // Tra lai pending de nguoi dung bam huy lai
-        yield publicUpload_model_1.default.updateOne({ _id: upload._id, status: publicPost_enum_1.EPublicUploadStatus.deleted }, { status: publicPost_enum_1.EPublicUploadStatus.pending });
+        yield publicUpload_model_1.default.updateOne({ _id: upload._id, status: publicPost_enum_1.EPublicUploadStatus.deleted }, { status: publicPost_enum_1.EPublicUploadStatus.pending, cleanAfter: null });
         throw new publicError_helper_1.PublicHttpError(503, "File storage is unavailable, please try again later");
     }
     return { key };
@@ -137,6 +176,8 @@ const usage = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, user }) 
 });
 const uploadService = {
     getUsedBytes,
+    markDeleted,
+    purgeDeleted,
     sign,
     cancel,
     usage,

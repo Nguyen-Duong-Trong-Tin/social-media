@@ -57,10 +57,18 @@ const PublicUploadSchema = new mongoose_1.default.Schema({
         type: String,
         default: null,
     },
+    // Tep da xoa (deleted): moc xoa lai tren kho mot lan nua, sau khi URL tai len da het han.
+    // URL ky dung lai duoc toi khi het han, ai PUT lai thi tep xuat hien lai ma khong ban ghi nao tinh;
+    // lan xoa truoc that bai cung duoc thu lai. null = khong can xoa lai.
+    cleanAfter: {
+        type: Date,
+        default: null,
+    },
 }, {
     timestamps: true,
 });
 PublicUploadSchema.index({ app: 1, ownerId: 1, status: 1 });
 PublicUploadSchema.index({ status: 1 });
+PublicUploadSchema.index({ cleanAfter: 1 });
 const PublicUploadModel = mongoose_1.default.model("PublicUploadModel", PublicUploadSchema, "publicUploads");
 exports.default = PublicUploadModel;

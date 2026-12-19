@@ -10,12 +10,13 @@ export class PublicHttpError extends Error {
   }
 }
 
+// Loi mat ket noi MongoDB (khong gom loi du lieu nhu trung key)
+const DATABASE_ERROR_NAME =
+  /^Mongo(ose)?(ServerSelection|Network|NetworkTimeout|NotConnected|TopologyClosed|PoolClosed|WaitQueueTimeout)Error$/;
+
 const isDatabaseError = (error: unknown): boolean => {
   const { name = "", message = "" } = (error || {}) as { name?: string; message?: string };
-  return (
-    /^Mongo(ose)?(ServerSelection|Network|NotConnected)Error$/.test(name) ||
-    /buffering timed out/i.test(message)
-  );
+  return DATABASE_ERROR_NAME.test(name) || /buffering timed out/i.test(message);
 };
 
 // Loi tu kho S3 (mang, kho dang loi...) co truong $metadata

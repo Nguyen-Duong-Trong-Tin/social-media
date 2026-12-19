@@ -25,8 +25,8 @@ Cập nhật: 19/12/2026 · Backend: `social-media` (phần `/v1/public`) · Kh�
 - [x] **BE-2** · Xin URL tải lên, hủy tệp, xem dung lượng đã dùng
 - [x] **BE-3** · Tạo bài đăng *(19/12, chạy thử thật trên B2 + Atlas: đạt hết. `toListItem(post)` không cần viewer; BE-5 dùng lại `postValidate.parsePostInfo(body, kind, partial)` để sửa bài)*
 - [x] **BE-4** · Danh sách và chi tiết *(19/12, chạy thử thật: đạt hết. `grade`, `docType` cũng nhận nhiều giá trị; BE-5 dùng lại `postService.findVisible(app, id, viewer)` cho luật 404)*
-- [x] **BE-5** · Sửa, xóa, đếm lượt xem và lượt tải *(19/12, chạy thử thật: đạt hết. Tệp xóa lỗi trên kho giữ `used` trong `publicUploads` để vẫn tính dung lượng; `attachment` đếm từ 0)*
-- [ ] **BE-6** · Viết tài liệu API, rà soát backend, deploy
+- [x] **BE-5** · Sửa, xóa, đếm lượt xem và lượt tải *(19/12, chạy thử thật: đạt hết. `attachment` đếm từ 0. Tệp xóa lỗi trên kho: từ BE-6 được xóa lại sau, xem `cleanAfter` ở 3.3)*
+- [ ] **BE-6** · Viết tài liệu API, rà soát backend, deploy *(19/12: đã xong tài liệu, danh sách endpoint, rà soát + sửa 2 lỗi (hạn mức khi gửi cùng lúc, tệp xuất hiện lại khi PUT bằng URL cũ); chạy lại thử BE-3 → BE-5 đạt hết. Còn deploy bản thật: cần merge `feature/public-upload` vào `main`, chờ bạn đồng ý)*
 - [ ] **FE-1** · `api.js`: gửi tên app, hàm tải tệp có %, quay lại trang cũ sau đăng nhập
 - [ ] **FE-2** · Trang đăng: chọn loại, kéo thả, thanh %, hủy tệp
 - [ ] **FE-3** · Trang đăng: thông tin, quyền xem, nút Đăng, "Bài đăng của tôi"
@@ -123,6 +123,7 @@ Nguồn: [B2 pricing](https://www.backblaze.com/cloud-storage/pricing), [B2 tran
 | `mimeType`, `ext` | string | server tự quyết theo đuôi file |
 | `status` | `pending` \| `used` \| `deleted` | `pending` = đã xin URL, chưa đăng bài |
 | `postId` | string \| `null` | bài đăng đang dùng tệp |
+| `cleanAfter` | date \| `null` | chỉ tệp `deleted`: mốc xóa lại tệp trên kho một lần nữa (xem "Xóa tệp" ở 3.4) |
 | `createdAt`, `updatedAt` | date | `timestamps: true` |
 
 Dung lượng đã dùng của một người = tổng `size` các tệp `pending` + `used` của người đó trong app.
@@ -184,6 +185,8 @@ Nhãn tiếng Việt (đặt trong `configs/publicUpload.config.ts`, trả cho f
 - Khi tạo bài, server gọi HEAD cho từng key: tệp phải tồn tại, thuộc đúng app và đúng người (`publicUploads` đang `pending`), dung lượng thật không vượt giới hạn. Sai thì xóa tệp và trả 400.
 - Kho chưa khai biến môi trường → các endpoint cần kho trả `503 File storage is not configured` (`storage.service` ném `PublicStorageNotConfiguredError`).
 - **Xóa tệp:** B2 giữ mọi phiên bản của một key. `DeleteObject` không kèm `VersionId` chỉ "ẩn" tệp, dữ liệu vẫn tính vào dung lượng; PUT lại cùng URL ký (trong 2 giờ) cũng tạo thêm phiên bản. Vì vậy luôn xóa bằng `storageService.deleteObjects(keys)`: hàm này xóa hẳn mọi phiên bản của từng key, không ném lỗi mà trả `{ deleted, failed }`. Đặt Lifecycle "Keep only the last version of the file" (0.1) để B2 tự xóa bản cũ bị ghi đè.
+  - URL tải lên dùng lại được tới khi hết hạn: hủy tệp hay xóa bài xong, ai PUT lại bằng URL cũ thì tệp xuất hiện lại mà không bản ghi nào tính dung lượng. Vì vậy khi chuyển tệp sang `deleted` (`uploadService.markDeleted`), server đặt `cleanAfter` = lúc đó + 2 giờ 5 phút; mỗi lần có người xin URL tải lên, `uploadService.purgeDeleted` xóa lại tối đa 10 tệp đã tới mốc rồi đặt `cleanAfter` về `null`. Lần xóa trước bị lỗi (kho trục trặc lúc xóa bài) cũng được thử lại theo cách này.
+  - Xin URL tải lên: ghi bản ghi `pending` trước rồi mới cộng dung lượng (đã gồm tệp này), vượt hạn mức thì xóa bản ghi và trả 413. Nhờ vậy nhiều yêu cầu gửi cùng lúc không cùng lọt qua hạn mức.
 - Đặc thù B2: không gửi `x-amz-acl`, `x-amz-tagging` (B2 không hỗ trợ). Bản SDK mới tự thêm checksum CRC32 vào request và URL ký, làm trình duyệt tải lên thất bại: tạo `S3Client` với `requestChecksumCalculation` và `responseChecksumValidation` = `"WHEN_REQUIRED"`; URL ký ra không được chứa `x-amz-checksum-*` hay `x-amz-sdk-checksum-algorithm`.
 
 **Tải xuống đúng tên tệp gốc.** URL tải xuống ký kèm `response-content-disposition` = `attachment; filename="<tên không dấu>"; filename*=UTF-8''<tên gốc đã mã hóa>`. Tài liệu B2 không liệt kê tham số này, nên làm theo kết quả kiểm chứng ở BE-1:

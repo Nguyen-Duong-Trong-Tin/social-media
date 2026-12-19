@@ -1,8 +1,9 @@
 # API public
 
-Nhóm API dành cho frontend bên ngoài gọi vào để dùng 2 chức năng: **trò chuyện với AI** và **đăng nhập bằng Google**.
+Nhóm API dành cho frontend bên ngoài gọi vào để dùng 3 chức năng: **trò chuyện với AI**, **đăng nhập bằng Google** và **đăng tài liệu & video**.
 
-- Không dùng MongoDB, nên vẫn chạy khi database đang tạm dừng.
+- Trò chuyện với AI và đăng nhập Google không dùng MongoDB, nên vẫn chạy khi database đang tạm dừng.
+- Tài liệu & video cần MongoDB (lưu bài đăng) và kho lưu file Backblaze B2 (lưu tệp). Khi một trong hai chưa sẵn sàng, chỉ các endpoint này trả 503; hai chức năng kia vẫn chạy.
 - Gọi được từ mọi domain (CORS mở), trả về JSON dạng `{ status, message, data }`.
 - Địa chỉ gốc: `https://social-media-taupe-pi.vercel.app/v1/public`
 - Mở địa chỉ gốc bằng trình duyệt để xem danh sách endpoint.
@@ -12,6 +13,7 @@ Nhóm API dành cho frontend bên ngoài gọi vào để dùng 2 chức năng: 
 | `POST` | `/v1/public/ai/chat` | Gửi câu hỏi, nhận câu trả lời từ AI (Gemini) |
 | `GET` | `/v1/public/auth/google?redirect=<URL>` | Mở trang đăng nhập Google, xong quay về `<URL>` kèm token |
 | `GET` | `/v1/public/auth/me` | Lấy thông tin người dùng từ token |
+| | `/v1/public/uploads/...`, `/v1/public/posts/...` | Đăng, xem, sửa, xóa, tải tài liệu & video (mục 3) |
 
 ---
 
@@ -108,16 +110,333 @@ Không mở được trang từ `file://`: hãy chạy một web server nhỏ, v
 
 ---
 
+## 3. Tài liệu & video
+
+Người dùng đăng nhập Google (mục 2) rồi đăng tài liệu (PDF, Word, PowerPoint, Excel, ảnh) hoặc video bài giảng. Trình duyệt gửi tệp **thẳng lên kho B2** bằng URL đã ký sẵn; tệp không đi qua server (Vercel chỉ nhận request tối đa 4,5 MB).
+
+**Quy ước chung**
+
+- Mọi request gửi header `X-App-Name: <tên app>`. App có sẵn: `kho-tai-lieu-static`; thêm app khác ở mục 3.8. Mỗi app chỉ thấy dữ liệu của mình. Thiếu hoặc sai tên app → 400.
+- Endpoint cần đăng nhập thì gửi `Authorization: Bearer <token>` (token lấy ở mục 2).
+- Kết quả không bao giờ chứa email người đăng.
+
+### 3.1 Đăng một tài liệu: 3 bước
+
+1. `POST /uploads/sign`: xin URL tải lên.
+2. `PUT` tệp lên URL đó: gửi thẳng tới kho, có thanh %.
+3. `POST /posts`: tạo bài đăng từ `key` của tệp.
+
+```js
+const API = "https://social-media-taupe-pi.vercel.app/v1/public";
+const APP = "kho-tai-lieu-static";
+
+async function api(method, path, body) {
+  const res = await fetch(API + path, {
+    method,
+    headers: {
+      "X-App-Name": APP,
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + localStorage.getItem("token"),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const json = await res.json();
+  if (!json.status) throw new Error(json.message);
+  return json.data;
+}
+
+// Bước 2: gửi tệp lên kho, báo % qua onProgress. fetch không báo được % tải lên nên dùng XMLHttpRequest.
+function putFile(sign, file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(sign.method, sign.uploadUrl);
+    for (const [name, value] of Object.entries(sign.headers)) xhr.setRequestHeader(name, value);
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(Math.round((e.loaded / e.total) * 100));
+    xhr.onload = () => (xhr.status === 200 ? resolve() : reject(new Error("Upload failed: " + xhr.status)));
+    xhr.onerror = () => reject(new Error("Network error"));
+    xhr.send(file);
+  });
+}
+
+const file = document.querySelector("#file").files[0]; // <input type="file" id="file">
+
+// Bước 1
+const sign = await api("POST", "/uploads/sign", { purpose: "document", fileName: file.name, size: file.size });
+// Bước 2
+await putFile(sign, file, (percent) => console.log(percent + "%"));
+// Bước 3
+const post = await api("POST", "/posts", {
+  kind: "document",
+  title: "Sóng cơ – Giao thoa sóng",
+  subject: "ly",
+  grade: 12,
+  docType: "chuyen-de",
+  hasAnswer: true,
+  tags: ["sóng cơ", "thptqg"],
+  file: { key: sign.key, name: file.name },
+});
+location.href = "chi-tiet-tai-lieu.html?id=" + post.id;
+```
+
+- Bước 2 phải gửi **đúng** các header trong `sign.headers` (server tự chọn `Content-Type` theo đuôi tệp) và **đúng tệp** có dung lượng đã khai ở bước 1; sai thì kho trả 403. Không cần thanh % thì dùng `await fetch(sign.uploadUrl, { method: "PUT", headers: sign.headers, body: file })`.
+- URL tải lên có hạn 2 giờ. Người dùng bỏ dở (bấm X, Hủy) thì gọi `DELETE /uploads` với `{ key }` để xóa tệp và trả lại dung lượng.
+- **Video:** bước 1 dùng `purpose: "video"`, bước 3 dùng `kind: "video"`. Video có thể kèm tối đa 3 tài liệu (`purpose: "attachment"`) và 1 ảnh bìa (`purpose: "thumbnail"`); mỗi tệp đi đủ bước 1 và 2, rồi bước 3 gửi một lần:
+
+```js
+// Thời lượng video, đọc trước khi tải lên
+const durationSec = await new Promise((resolve) => {
+  const video = document.createElement("video");
+  video.preload = "metadata";
+  video.onloadedmetadata = () => resolve(Math.round(video.duration));
+  video.onerror = () => resolve(null);
+  video.src = URL.createObjectURL(videoFile);
+});
+
+await api("POST", "/posts", {
+  kind: "video",
+  title: "Bài giảng giao thoa sóng",
+  subject: "ly",
+  durationSec,
+  file: { key: videoSign.key, name: videoFile.name },
+  attachments: [{ key: pdfSign.key, name: pdfFile.name }],
+  thumbnail: { key: imageSign.key },
+});
+```
+
+### 3.2 Danh sách endpoint
+
+Cột "Đăng nhập": `có` = bắt buộc token; `tùy` = không bắt buộc, có token thì server biết người xem có phải chủ bài không.
+
+| Method | Đường dẫn | Đăng nhập | Chức năng |
+|---|---|---|---|
+| `GET` | `/uploads/config` | không | Giới hạn, định dạng, danh sách môn, loại tài liệu, lớp (để dựng form) |
+| `GET` | `/uploads/usage` | có | Dung lượng đã dùng `{ usedBytes, quotaBytes }` |
+| `POST` | `/uploads/sign` | có | Xin URL tải lên |
+| `DELETE` | `/uploads` | có | Xóa tệp đã tải lên nhưng chưa đăng |
+| `POST` | `/posts` | có | Tạo bài đăng |
+| `GET` | `/posts` | tùy | Danh sách: lọc, tìm, sắp xếp, phân trang. `mine=1` = bài của tôi |
+| `GET` | `/posts/:id` | tùy | Chi tiết, kèm URL xem tệp |
+| `PATCH` | `/posts/:id` | có (chủ bài) | Sửa thông tin, không đổi tệp |
+| `DELETE` | `/posts/:id` | có (chủ bài) | Xóa bài và xóa hẳn tệp trong kho |
+| `POST` | `/posts/:id/view` | không | +1 lượt xem |
+| `POST` | `/posts/:id/download` | tùy | +1 lượt tải, trả link tải xuống |
+
+Mọi đường dẫn bắt đầu bằng `/v1/public`.
+
+### 3.3 Body, query và kết quả
+
+**`GET /uploads/config`**
+
+```json
+{
+  "app": "kho-tai-lieu-static",
+  "storageConfigured": true,
+  "limits": { "document": 50, "video": 500, "attachment": 50, "thumbnail": 2 },
+  "formats": { "document": ["pdf", "doc", "docx", "..."], "video": ["mp4", "webm"], "...": [] },
+  "subjects": [{ "value": "toan", "label": "Toán" }, { "value": "ly", "label": "Vật lí" }, "..."],
+  "docTypes": [{ "value": "de-thi", "label": "Đề thi thử" }, "..."],
+  "grades": [{ "value": 10, "label": "Lớp 10" }, "..."],
+  "quotaMb": 1024,
+  "maxAttachments": 3,
+  "maxTags": 10
+}
+```
+
+`limits` tính bằng MB. `quotaMb` = `null` nghĩa là không giới hạn.
+
+**`POST /uploads/sign`**
+
+| Trường | Kiểu | Ghi chú |
+|---|---|---|
+| `purpose` | `"document"` \| `"video"` \| `"attachment"` \| `"thumbnail"` | `attachment` = tài liệu kèm video, `thumbnail` = ảnh bìa video |
+| `fileName` | string, 1–255 ký tự | Tên tệp gốc, server lấy đuôi tệp từ đây |
+| `size` | số nguyên (byte) | `file.size` |
+
+```json
+{
+  "key": "kho-tai-lieu-static/document/20261219-a1b2c3d4e5/de-thi-thu.pdf",
+  "uploadUrl": "https://s3.us-west-004.backblazeb2.com/kho-tai-lieu-static/...?X-Amz-Signature=...",
+  "method": "PUT",
+  "headers": { "Content-Type": "application/pdf" },
+  "expiresIn": 7200,
+  "maxBytes": 52428800
+}
+```
+
+**`DELETE /uploads`**: body `{ "key": "..." }` → `{ key }`. Tệp đã gắn vào bài thì trả 409 (muốn xóa thì xóa bài).
+
+**`POST /posts`**
+
+| Trường | Kiểu | Bắt buộc | Ghi chú |
+|---|---|---|---|
+| `kind` | `"document"` \| `"video"` | có | |
+| `title` | string, 1–200 ký tự | có | |
+| `description` | string, ≤ 5000 ký tự | không | |
+| `subject` | `toan` `ly` `hoa` `sinh` `van` `anh` `su` `dia` `gdcd` `tin` `khac` | có | Nhãn tiếng Việt: xem `/uploads/config` |
+| `grade` | `10` \| `11` \| `12` \| `null` | không | |
+| `docType` | `de-thi` `chuyen-de` `ly-thuyet` `so-do-tu-duy` `khac` \| `null` | không | Chỉ tài liệu |
+| `hasAnswer` | boolean | không | "Có đáp án / lời giải", chỉ tài liệu |
+| `tags` | string[] | không | Tối đa 10 thẻ, mỗi thẻ ≤ 30 ký tự. Server viết thường, bỏ trùng |
+| `visibility` | `"public"` \| `"private"` | không | Mặc định `public`; `private` = chỉ mình tôi |
+| `allowDownload` | boolean | không | Mặc định `true`. `false` thì chỉ chủ bài tải được |
+| `file` | `{ key, name }` | có | `key` từ bước 1; `name` là tên hiển thị và tên khi tải xuống |
+| `attachments` | `[{ key, name }]` | không | Chỉ video, tối đa 3 |
+| `thumbnail` | `{ key }` | không | Chỉ video |
+| `durationSec` | số ≥ 0 | không | Chỉ video |
+
+Thành công trả **201** với chi tiết bài (như `GET /posts/:id`). Mỗi tệp chỉ dùng được cho một bài.
+
+**`GET /posts`**: query, mọi tham số đều không bắt buộc. Giá trị không hợp lệ thì bị bỏ qua, không báo lỗi.
+
+| Tham số | Ví dụ | Ghi chú |
+|---|---|---|
+| `kind` | `document` | `document` hoặc `video` |
+| `subject`, `grade`, `docType` | `subject=ly,hoa` `grade=11,12` | Nhiều giá trị cách nhau dấu phẩy |
+| `ext` | `ext=doc,docx` | Đuôi tệp chính |
+| `hasAnswer` | `1` | Chỉ bài có đáp án |
+| `q` | `song co` | Tìm theo tiêu đề, thẻ, tên người đăng. Không phân biệt dấu, hoa thường; mọi từ đều phải khớp (tối đa 5 từ) |
+| `sort` | `views` | `newest` (mặc định), `views`, `downloads` |
+| `page`, `limit` | `page=2&limit=12` | Mặc định trang 1, 12 bài; `limit` tối đa 50 |
+| `mine` | `1` | Bài của tôi, gồm cả bài riêng tư. Cần đăng nhập, thiếu token → 401 |
+| `exclude` | `<id>` | Bỏ một bài (dùng cho "tài liệu tương tự") |
+
+```json
+{
+  "items": [
+    {
+      "id": "6b26a3146beb64dafd0c5e55",
+      "kind": "document",
+      "title": "Sóng cơ – Giao thoa sóng",
+      "subject": "ly",
+      "subjectLabel": "Vật lí",
+      "grade": 12,
+      "docType": "chuyen-de",
+      "docTypeLabel": "Chuyên đề",
+      "hasAnswer": true,
+      "tags": ["sóng cơ", "thptqg"],
+      "visibility": "public",
+      "file": { "name": "Đề thi thử.pdf", "size": 1048576, "ext": "pdf" },
+      "durationSec": null,
+      "thumbnailUrl": null,
+      "owner": { "name": "Nguyễn Văn A", "picture": "https://lh3.googleusercontent.com/..." },
+      "stats": { "views": 12, "downloads": 3 },
+      "createdAt": "2026-12-19T08:00:00.000Z"
+    }
+  ],
+  "pagination": { "page": 1, "limit": 12, "total": 1, "totalPages": 1 }
+}
+```
+
+**`GET /posts/:id`**: các trường như một phần tử danh sách, thêm:
+
+```json
+{
+  "description": "Tổng hợp lý thuyết và bài tập...",
+  "allowDownload": true,
+  "fileUrl": "https://s3.us-west-004.backblazeb2.com/kho-tai-lieu-static/...?X-Amz-Signature=...",
+  "attachments": [{ "name": "Đáp án.pdf", "size": 20480, "ext": "pdf", "url": "https://..." }],
+  "isOwner": false,
+  "canDownload": true,
+  "updatedAt": "2026-12-19T08:00:00.000Z"
+}
+```
+
+Bài không có, đã xóa, hoặc là bài riêng tư của người khác → 404 `Post not found`.
+
+**`PATCH /posts/:id`**: gửi trường nào thì sửa trường đó, cùng luật với `POST /posts`: `title`, `description`, `subject`, `grade`, `docType`, `hasAnswer`, `tags`, `visibility`, `allowDownload`. Không sửa được tệp, `kind`, `durationSec`. Với video, `docType` và `hasAnswer` bị bỏ qua. Trả chi tiết bài.
+
+**`DELETE /posts/:id`** → `{ id }`. Tệp chính, tài liệu kèm, ảnh bìa bị xóa hẳn khỏi kho.
+
+**`POST /posts/:id/view`** → `{ views }`. Chỉ tính bài công khai. Nên gọi một lần mỗi phiên (đánh dấu trong `sessionStorage`).
+
+**`POST /posts/:id/download`** → `{ url, fileName, size }`. Thêm `?attachment=0` để tải tài liệu kèm thứ nhất (đếm từ 0). Mở `url` là trình duyệt tải tệp về với đúng tên gốc tiếng Việt:
+
+```js
+const { url } = await api("POST", `/posts/${id}/download`);
+location.href = url;
+```
+
+### 3.4 Hiển thị tệp
+
+- `fileUrl`, `attachments[].url`, `thumbnailUrl` là link xem có hạn 6 giờ, dùng thẳng cho `<iframe>` (PDF), `<img>`, `<video src>` (tua được). Hết hạn thì gọi lại `GET /posts/:id` để lấy link mới.
+- Word, PowerPoint, Excel: dùng Office viewer `https://view.officeapps.live.com/op/embed.aspx?src=` + `encodeURIComponent(fileUrl)`. Link tệp khi đó được gửi cho Microsoft, kể cả bài riêng tư.
+- Link tải xuống có hạn 10 phút: lấy ngay khi người dùng bấm "Tải xuống", không lưu lại.
+- Muốn chia sẻ thì gửi link trang chi tiết, không gửi link tệp.
+
+### 3.5 Lỗi thường gặp
+
+| HTTP | Khi nào |
+|---|---|
+| 400 | Thiếu hoặc sai `X-App-Name`; dữ liệu sai (`message` ghi rõ trường nào); sai định dạng tệp; tệp chưa tải lên hoặc đã dùng cho bài khác (`File not found or already used, please upload again`) |
+| 401 | Chưa đăng nhập, token sai hoặc hết hạn |
+| 403 | Không phải chủ bài; email không được phép đăng; chủ bài không cho tải. Kho trả 403 khi bước 2 gửi sai header hoặc sai tệp |
+| 404 | Không có bài, bài đã xóa hoặc là bài riêng tư của người khác |
+| 409 | Hủy (`DELETE /uploads`) một tệp đã gắn vào bài |
+| 413 | Tệp quá lớn, vượt hạn mức của người dùng, hoặc kho đã đầy |
+| 429 | Gửi quá nhiều, xem header `Retry-After` |
+| 503 | Database đang tạm dừng, hoặc kho lưu file chưa cấu hình hay đang lỗi. Thử lại sau |
+
+### 3.6 Giới hạn
+
+| `purpose` | Đuôi tệp | Tối đa |
+|---|---|---|
+| `document`, `attachment` | pdf, doc, docx, ppt, pptx, xls, xlsx, jpg, jpeg, png, webp | 50 MB |
+| `video` | mp4, webm | 500 MB |
+| `thumbnail` | jpg, jpeg, png, webp | 2 MB |
+
+- Mỗi người được dùng 1 GB trong mỗi app; cả kho tối đa 9 GB (dùng chung cho mọi app). Tệp đã tải lên nhưng chưa đăng vẫn tính dung lượng cho tới khi gọi `DELETE /uploads`.
+- Số lần gọi mỗi phút cho mỗi IP: `/uploads/sign` 30, `POST /posts` 20, `/view` 60, `/download` 30.
+- Kho đang dùng gói miễn phí: cả kho chỉ được khoảng **1 GB tải xuống mỗi ngày** (xem, phát video, tải xuống đều tính). Vượt thì tệp không mở được tới hết ngày. Video dài, nhiều người xem nên đăng lên YouTube.
+- Video nên là MP4 (H.264) để phát được trên mọi máy. Kho không nén hay đổi độ phân giải video.
+
+### 3.7 Đặt CORS cho bucket
+
+Trình duyệt gửi tệp thẳng lên B2 nên bucket phải cho phép domain của frontend. Chạy trong thư mục `social-media` (dùng key trong `.env`):
+
+```bash
+npx ts-node scripts/publicStorageCors.ts          # đặt quy tắc CORS rồi in quy tắc hiện tại
+npx ts-node scripts/publicStorageCors.ts --show   # chỉ xem
+```
+
+- Domain được phép: `https://kho-tai-lieu-static.vercel.app`, `http://localhost:8080`, `http://localhost:5500` (và `127.0.0.1` cùng cổng), cộng các domain trong `PUBLIC_REDIRECT_ORIGINS` của `.env`. Khác với đăng nhập Google, localhost chỉ chạy ở cổng 8080 và 5500.
+- Script báo `AccessDenied` (key không có quyền sửa cài đặt bucket): nhập tạm key quản trị B2 vào biến `B2_ADMIN_KEY_ID`, `B2_ADMIN_KEY` ngay trong terminal rồi chạy lại. Không ghi key này vào `.env` hay Vercel.
+
+### 3.8 Thêm một khách hàng (frontend) mới
+
+1. Đặt tên app: chữ thường, số, gạch ngang, 3–50 ký tự, ví dụ `nhom-2`. Thêm vào `PUBLIC_APPS` trên Vercel (cách nhau dấu phẩy), rồi Redeploy.
+2. Thêm domain của frontend vào `PUBLIC_REDIRECT_ORIGINS` cả trên Vercel lẫn `.env` máy chạy script, rồi chạy lại `npx ts-node scripts/publicStorageCors.ts` (mục 3.7).
+3. Frontend gửi header `X-App-Name: nhom-2`. Dữ liệu tự tách riêng, không cần sửa backend.
+
+---
+
 ## Biến môi trường
 
-Dùng lại các biến sẵn có: `GEMINI_API_KEY`, `GEMINI_MODEL`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URI`, `TOKEN_SECRET`. Các biến dưới đây đều không bắt buộc:
+Dùng lại các biến sẵn có: `GEMINI_API_KEY`, `GEMINI_MODEL`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URI`, `TOKEN_SECRET`, và `DATABASE_URL` cho tài liệu & video.
+
+Tài liệu & video bắt buộc có 5 biến của kho lưu file (thiếu thì các endpoint cần kho trả 503 `File storage is not configured`):
+
+| Biến | Ví dụ |
+|---|---|
+| `PUBLIC_STORAGE_ENDPOINT` | `https://s3.us-west-004.backblazeb2.com` |
+| `PUBLIC_STORAGE_REGION` | `us-west-004` |
+| `PUBLIC_STORAGE_BUCKET` | `kho-tai-lieu-static` |
+| `PUBLIC_STORAGE_ACCESS_KEY_ID` | keyID của application key B2 |
+| `PUBLIC_STORAGE_SECRET_ACCESS_KEY` | applicationKey của B2 |
+
+Các biến dưới đây đều không bắt buộc:
 
 | Biến | Mặc định | Ý nghĩa |
 |---|---|---|
-| `PUBLIC_REDIRECT_ORIGINS` | (trống) | Thêm domain frontend được nhận token Google |
+| `PUBLIC_REDIRECT_ORIGINS` | (trống) | Thêm domain frontend được nhận token Google (và được tải tệp lên kho, sau khi chạy lại script CORS) |
 | `PUBLIC_AI_RATE_LIMIT` | `20` | Số lần gọi `/ai/chat` mỗi phút cho mỗi IP |
 | `PUBLIC_TOKEN_SECRET` | tạo từ `TOKEN_SECRET` | Khóa ký token public. Token public không dùng được cho các API `/v1/...` khác |
 | `PUBLIC_GOOGLE_REDIRECT_URI` | `GOOGLE_OAUTH_REDIRECT_URI` | Chỉ cần khi đăng ký riêng `.../v1/public/auth/google/callback` trên Google Cloud Console |
+| `PUBLIC_APPS` | (trống) | Thêm app ngoài `kho-tai-lieu-static`, ví dụ `nhom-2,nhom-3` |
+| `PUBLIC_UPLOAD_MAX_DOCUMENT_MB` | `50` | Dung lượng tối đa một tài liệu (và tài liệu kèm) |
+| `PUBLIC_UPLOAD_MAX_VIDEO_MB` | `500` | Dung lượng tối đa một video |
+| `PUBLIC_UPLOAD_QUOTA_MB` | `1024` | Hạn mức mỗi người mỗi app; `0` = không giới hạn |
+| `PUBLIC_UPLOAD_TOTAL_QUOTA_MB` | `9216` | Hạn mức cả kho (mọi app); `0` = không giới hạn |
+| `PUBLIC_UPLOAD_ALLOWED_EMAILS` | (trống) | Chỉ cho các email này đăng, ví dụ `a@gmail.com,@truong.edu.vn` (`@...` = cả tên miền). Trống = ai đăng nhập cũng được |
 
 Mặc định, đăng nhập Google của API public dùng chung redirect URI đã đăng ký `/v1/auth/google/callback`. Server phân biệt hai luồng nhờ tham số `state`, nên luồng đăng nhập cũ không bị ảnh hưởng.
 

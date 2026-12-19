@@ -45,6 +45,48 @@ const sumSize = async (filter: { app?: string; ownerId?: string } = {}): Promise
 
 const getUsedBytes = (app: string, ownerId: string): Promise<number> => sumSize({ app, ownerId });
 
+// Moc xoa lai tep da xoa: sau khi URL tai len (ky luc xin URL) chac chan het han, chua them 5 phut.
+const getCleanAfter = (): Date =>
+  new Date(Date.now() + (publicUploadConfig.URL_EXPIRES_IN.upload + 5 * 60) * 1000);
+
+// Danh dau cac tep la deleted va hen xoa lai tren kho (xem cleanAfter trong model).
+const markDeleted = (filter: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+  PublicUploadModel.updateMany(filter, {
+    ...extra,
+    status: EPublicUploadStatus.deleted,
+    cleanAfter: getCleanAfter(),
+  });
+
+const PURGE_BATCH = 10;
+
+// Xoa lai tren kho cac tep deleted da toi moc cleanAfter (moi app). Goi moi lan xin URL tai len,
+// vi chi luc do kho moi tang dung luong. Loi thi chi ghi log, lan sau thu lai.
+const purgeDeleted = async (): Promise<void> => {
+  try {
+    const uploads = await PublicUploadModel.find({
+      status: EPublicUploadStatus.deleted,
+      cleanAfter: { $lte: new Date() },
+    })
+      .sort({ cleanAfter: 1 })
+      .limit(PURGE_BATCH)
+      .select({ key: 1 })
+      .lean();
+    if (!uploads.length) {
+      return;
+    }
+
+    const { deleted } = await storageService.deleteObjects(uploads.map((upload) => upload.key));
+    if (deleted.length) {
+      await PublicUploadModel.updateMany(
+        { key: { $in: deleted }, status: EPublicUploadStatus.deleted },
+        { cleanAfter: null },
+      );
+    }
+  } catch (error) {
+    console.error("Public upload purge error:", error);
+  }
+};
+
 // POST /uploads/sign: kiem tra quyen, dinh dang, dung luong, han muc; ghi publicUploads (pending); ky URL PUT.
 const sign = async ({
   app,
@@ -79,27 +121,15 @@ const sign = async ({
     throw new PublicHttpError(413, `File is too large: maximum ${formatMb(maxBytes)} for ${purpose}`);
   }
 
-  const quotaBytes = publicUploadConfig.getQuotaBytes();
-  if (quotaBytes !== null) {
-    const usedBytes = await getUsedBytes(app, user.id);
-    if (usedBytes + size > quotaBytes) {
-      throw new PublicHttpError(
-        413,
-        `Upload quota exceeded: used ${formatMb(usedBytes)} of ${formatMb(quotaBytes)}`,
-      );
-    }
-  }
-
-  const totalQuotaBytes = publicUploadConfig.getTotalQuotaBytes();
-  if (totalQuotaBytes !== null && (await sumSize()) + size > totalQuotaBytes) {
-    throw new PublicHttpError(413, "Storage is full, please contact the administrator");
-  }
+  await purgeDeleted();
 
   const key = createKey(app, purpose, name);
   const mimeType = publicUploadConfig.getMimeType(ext) as string;
   const expiresIn = publicUploadConfig.URL_EXPIRES_IN.upload;
 
-  await PublicUploadModel.create({
+  // Ghi ban ghi truoc roi moi cong dung luong (da gom tep nay): nhieu request gui cung luc thi
+  // request cong sau luon thay ban ghi cua request truoc, nen khong cung lot qua han muc.
+  const record = await PublicUploadModel.create({
     app,
     ownerId: user.id,
     purpose,
@@ -112,22 +142,44 @@ const sign = async ({
     postId: null,
   });
 
-  // Ky kem Content-Length: B2 tu choi (403) tep khac dung luong da khai (bang kiem chung muc 3.4)
-  const upload = await storageService.createUploadUrl({
-    key,
-    contentType: mimeType,
-    contentLength: size,
-    expiresIn,
-  });
+  try {
+    const quotaBytes = publicUploadConfig.getQuotaBytes();
+    if (quotaBytes !== null) {
+      const usedBytes = await getUsedBytes(app, user.id);
+      if (usedBytes > quotaBytes) {
+        throw new PublicHttpError(
+          413,
+          `Upload quota exceeded: used ${formatMb(usedBytes - size)} of ${formatMb(quotaBytes)}`,
+        );
+      }
+    }
 
-  return {
-    key,
-    uploadUrl: upload.url,
-    method: "PUT",
-    headers: upload.headers,
-    expiresIn,
-    maxBytes,
-  };
+    const totalQuotaBytes = publicUploadConfig.getTotalQuotaBytes();
+    if (totalQuotaBytes !== null && (await sumSize()) > totalQuotaBytes) {
+      throw new PublicHttpError(413, "Storage is full, please contact the administrator");
+    }
+
+    // Ky kem Content-Length: B2 tu choi (403) tep khac dung luong da khai (bang kiem chung muc 3.4)
+    const upload = await storageService.createUploadUrl({
+      key,
+      contentType: mimeType,
+      contentLength: size,
+      expiresIn,
+    });
+
+    return {
+      key,
+      uploadUrl: upload.url,
+      method: "PUT",
+      headers: upload.headers,
+      expiresIn,
+      maxBytes,
+    };
+  } catch (error) {
+    // Chua tra URL nen chua co tep nao: xoa ban ghi de khong tinh dung luong
+    await PublicUploadModel.deleteOne({ _id: record._id }).catch(() => undefined);
+    throw error;
+  }
 };
 
 // DELETE /uploads: huy tep da tai len nhung chua dang (nut X, Huy).
@@ -139,7 +191,7 @@ const cancel = async ({ app, user, key }: { app: string; user: PublicUser; key: 
 
   const upload = await PublicUploadModel.findOneAndUpdate(
     { app, ownerId: user.id, key, status: EPublicUploadStatus.pending },
-    { status: EPublicUploadStatus.deleted },
+    { status: EPublicUploadStatus.deleted, cleanAfter: getCleanAfter() },
     { new: true },
   );
 
@@ -156,7 +208,7 @@ const cancel = async ({ app, user, key }: { app: string; user: PublicUser; key: 
     // Tra lai pending de nguoi dung bam huy lai
     await PublicUploadModel.updateOne(
       { _id: upload._id, status: EPublicUploadStatus.deleted },
-      { status: EPublicUploadStatus.pending },
+      { status: EPublicUploadStatus.pending, cleanAfter: null },
     );
     throw new PublicHttpError(503, "File storage is unavailable, please try again later");
   }
@@ -172,6 +224,8 @@ const usage = async ({ app, user }: { app: string; user: PublicUser }) => ({
 
 const uploadService = {
   getUsedBytes,
+  markDeleted,
+  purgeDeleted,
   sign,
   cancel,
   usage,

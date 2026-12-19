@@ -11,10 +11,11 @@ class PublicHttpError extends Error {
     }
 }
 exports.PublicHttpError = PublicHttpError;
+// Loi mat ket noi MongoDB (khong gom loi du lieu nhu trung key)
+const DATABASE_ERROR_NAME = /^Mongo(ose)?(ServerSelection|Network|NetworkTimeout|NotConnected|TopologyClosed|PoolClosed|WaitQueueTimeout)Error$/;
 const isDatabaseError = (error) => {
     const { name = "", message = "" } = (error || {});
-    return (/^Mongo(ose)?(ServerSelection|Network|NotConnected)Error$/.test(name) ||
-        /buffering timed out/i.test(message));
+    return DATABASE_ERROR_NAME.test(name) || /buffering timed out/i.test(message);
 };
 // Loi tu kho S3 (mang, kho dang loi...) co truong $metadata
 const isStorageError = (error) => Boolean(error === null || error === void 0 ? void 0 : error.$metadata);

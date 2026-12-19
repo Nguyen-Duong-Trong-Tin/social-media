@@ -15,6 +15,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.PublicStorageNotConfiguredError = void 0;
 const client_s3_1 = require("@aws-sdk/client-s3");
 const s3_request_presigner_1 = require("@aws-sdk/s3-request-presigner");
+// Thu vien slug khong kem kieu TypeScript
 const slug = require("slug");
 const publicUpload_config_1 = __importDefault(require("../../configs/publicUpload.config"));
 const publicError_helper_1 = require("../../helpers/publicError.helper");
