@@ -5,22 +5,22 @@ Cập nhật: 19/12/2026 · Backend: `social-media` (phần `/v1/public`) · Kh�
 ## Cách dùng file này
 
 1. Mở AI (Claude Code) ở thư mục `D:\INFORMATION\Projects\test`, nơi chứa cả `social-media/` và `kho-tai-lieu-static/`.
-2. Làm lần lượt theo bảng **Tiến độ**. Mỗi bước: copy nguyên khối prompt → dán cho AI → đợi AI làm xong → chạy phần **Tự kiểm tra** → tích ô tiến độ → tự commit.
+2. Làm lần lượt theo bảng **Tiến độ**. Mỗi bước: copy nguyên khối prompt → dán cho AI. AI làm xong thì tự chạy phần **Tự kiểm tra**, tích ô tiến độ, commit và push. Bạn chỉ cần mở trình duyệt xem thử ở các bước giao diện (FE).
 3. Nên mở cuộc trò chuyện mới cho mỗi bước. Prompt nào cũng bảo AI đọc mục 1 và 3 của file này, nên AI vẫn đủ bối cảnh.
 4. Muốn đổi thiết kế (tên trường, giới hạn, endpoint...), sửa mục 3 trước rồi mới prompt tiếp, để các bước sau làm theo bản mới.
 5. Commit trong `social-media` sẽ chạy hook pre-commit (kiểm tra kiểu, build `dist/`) nên hơi lâu, đó là bình thường.
-6. Máy Windows: chạy các lệnh **Tự kiểm tra** trong terminal **Git Bash**, không dùng PowerShell (xem 0.5).
+6. Muốn tự chạy lại các lệnh **Tự kiểm tra** trên Windows thì dùng terminal **Git Bash**, không dùng PowerShell (xem 0.5). Không bắt buộc.
 
 ## Tiến độ
 
-- **Bước 0** · Chuẩn bị *(bạn tự làm, xem mục 4)*. Rà lại ngày 19/12:
+- [x] **Bước 0** · Chuẩn bị *(xem mục 4)*. Xong ngày 19/12:
   - [x] Bucket B2 `kho-tai-lieu-static` và application key; 5 biến `PUBLIC_STORAGE_*` trong `.env` máy này và trong `.env.example`
   - [x] Nhánh `feature/public-upload` trên GitHub ở cả 2 repo (máy này: `social-media` đã chuyển sang nhánh)
   - [x] Bucket đang Private (BE-1 kiểm tra 19/12: đọc không kèm key → 401); CORS đã đặt bằng key trong `.env`
-  - [ ] Caps & Alerts; Lifecycle "Keep only the last version of the file" (0.1)
+  - Tùy chọn, không bắt buộc: Caps & Alerts, Lifecycle trên web B2 (0.1 bước 3, 4)
   - [x] MongoDB chạy, thấy `Connect success.` (0.2, thấy lúc chạy thử BE-1 ngày 19/12)
   - [x] 5 biến `PUBLIC_STORAGE_*` trên Vercel (0.3; kiểu Config vì Vercel không cho Secret với tiền tố `PUBLIC_`)
-  - [ ] `kho-tai-lieu-static` chuyển sang nhánh (0.4); cài `jq`; để sẵn `test.pdf`, `test.mp4` (0.5)
+  - `kho-tai-lieu-static` chuyển sang nhánh (0.4): AI làm ở FE-1. Không cần cài `jq` hay chuẩn bị `test.pdf`, `test.mp4`: AI tự chạy phần Tự kiểm tra
 - [x] **BE-1** · Nền móng: cấu hình, nhận diện app, chờ DB, kết nối kho B2, đặt CORS, kiểm chứng B2
 - [ ] **BE-2** · Xin URL tải lên, hủy tệp, xem dung lượng đã dùng
 - [ ] **BE-3** · Tạo bài đăng
@@ -297,9 +297,9 @@ Dùng lại `DATABASE_URL`, `TOKEN_SECRET` / `PUBLIC_TOKEN_SECRET` đang có.
 2. **CORS:** *đã đặt ngày 19/12 ở BE-1, bằng key trong `.env` (không cần key quản trị). Chỉ chạy lại `npx ts-node scripts/publicStorageCors.ts` khi thêm domain frontend (mục 9).* Script `scripts/publicStorageCors.ts` đặt CORS qua S3 API (không cần B2 CLI), thử bằng key trong `.env` trước. Nếu sau này đổi sang key không có quyền sửa cài đặt bucket, script báo AccessDenied: khi đó dùng tạm một key loại "All buckets", quyền "Read and Write" (dùng xong thì xóa), hoặc **Master Application Key**. Key này chỉ nhập tạm trong terminal lúc chạy script, không ghi vào `.env` hay Vercel.
    Nếu trước đây đã bật CORS ở giao diện web (Bucket Settings → CORS Rules) và script báo lỗi, chọn "Do not share" rồi chạy lại script.
 
-3. **Caps & Alerts** (vì chưa thêm thẻ): B2 → Caps & Alerts → đặt cap 0 USD mỗi ngày cho lưu trữ và tải xuống (nếu B2 cho đặt), bật email cảnh báo. Backend đã giữ cả kho dưới 9 GB; cap chủ yếu để chặn phí khi lượng tải xuống vượt mức miễn phí (mục 2).
+3. **Caps & Alerts** (tùy chọn; tài khoản chưa thêm thẻ thì B2 không trừ tiền được): B2 → Caps & Alerts → đặt cap 0 USD mỗi ngày cho lưu trữ và tải xuống (nếu B2 cho đặt), bật email cảnh báo. Backend đã giữ cả kho dưới 9 GB; cap chủ yếu để chặn phí khi lượng tải xuống vượt mức miễn phí (mục 2).
 
-4. **Lifecycle** (thêm sau BE-1): B2 → Buckets → `kho-tai-lieu-static` → Lifecycle Settings → chọn "Keep only the last version of the file". B2 mặc định giữ mọi phiên bản: ai PUT lại nhiều lần vào cùng một URL ký (URL có hạn 2 giờ) sẽ tạo nhiều bản cũ, các bản này vẫn tính dung lượng nhưng backend không thấy. Với lựa chọn này, B2 tự xóa bản cũ sau 1 ngày. Việc xóa tệp của backend không phụ thuộc cài đặt này (xem "Xóa tệp" ở mục 3.4).
+4. **Lifecycle** (tùy chọn, thêm sau BE-1): B2 → Buckets → `kho-tai-lieu-static` → Lifecycle Settings → chọn "Keep only the last version of the file". B2 mặc định giữ mọi phiên bản: ai PUT lại nhiều lần vào cùng một URL ký (URL có hạn 2 giờ) sẽ tạo nhiều bản cũ, các bản này vẫn tính dung lượng nhưng backend không thấy. Với lựa chọn này, B2 tự xóa bản cũ sau 1 ngày. Việc xóa tệp của backend không phụ thuộc cài đặt này (xem "Xóa tệp" ở mục 3.4).
 
 ### 0.2 Kiểm tra MongoDB
 
