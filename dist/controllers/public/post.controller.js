@@ -36,7 +36,37 @@ const create = (_req, res) => __awaiter(void 0, void 0, void 0, function* () {
         return sendError(res, "create", error);
     }
 });
+// GET /v1/public/posts
+const list = (_req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    try {
+        const data = yield post_service_1.default.list({
+            app: res.locals.publicApp,
+            viewer: res.locals.publicUser || null,
+            query: res.locals.postQuery,
+        });
+        return res.json({ status: true, message: "OK", data });
+    }
+    catch (error) {
+        return sendError(res, "list", error);
+    }
+});
+// GET /v1/public/posts/:id
+const detail = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    try {
+        const data = yield post_service_1.default.detail({
+            app: res.locals.publicApp,
+            id: req.params.id,
+            viewer: res.locals.publicUser || null,
+        });
+        return res.json({ status: true, message: "OK", data });
+    }
+    catch (error) {
+        return sendError(res, "detail", error);
+    }
+});
 const postController = {
     create,
+    list,
+    detail,
 };
 exports.default = postController;

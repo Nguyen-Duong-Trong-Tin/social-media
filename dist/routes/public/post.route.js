@@ -12,8 +12,10 @@ const rateLimit_middleware_1 = __importDefault(require("../../middlewares/public
 const post_validate_1 = __importDefault(require("../../validates/public/post.validate"));
 const post_controller_1 = __importDefault(require("../../controllers/public/post.controller"));
 const { requireApp } = app_middleware_1.default;
-const { requireUser } = auth_middleware_1.default;
+const { requireUser, optionalUser } = auth_middleware_1.default;
 const { requireDatabase } = database_middleware_1.default;
 const createRateLimit = (0, rateLimit_middleware_1.default)({ windowMs: 60 * 1000, max: 20 });
+router.get("/", requireApp, optionalUser, post_validate_1.default.list, requireDatabase, post_controller_1.default.list);
+router.get("/:id", requireApp, optionalUser, requireDatabase, post_controller_1.default.detail);
 router.post("/", createRateLimit, requireApp, requireUser, post_validate_1.default.create, requireDatabase, post_controller_1.default.create);
 exports.default = router;

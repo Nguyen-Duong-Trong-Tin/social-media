@@ -5,6 +5,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 const publicUpload_config_1 = __importDefault(require("../../configs/publicUpload.config"));
 const publicPost_enum_1 = require("../../enums/publicPost.enum");
+const publicText_helper_1 = __importDefault(require("../../helpers/publicText.helper"));
 const MAX_KEY_LENGTH = 1024;
 const MAX_FILE_NAME_LENGTH = 255;
 const KINDS = Object.values(publicPost_enum_1.EPublicPostKind);
@@ -12,6 +13,19 @@ const VISIBILITIES = Object.values(publicPost_enum_1.EPublicPostVisibility);
 const SUBJECTS = publicUpload_config_1.default.SUBJECTS.map((subject) => subject.value);
 const DOC_TYPES = publicUpload_config_1.default.DOC_TYPES.map((docType) => docType.value);
 const GRADES = publicUpload_config_1.default.GRADES.map((grade) => grade.value);
+// Danh sach bai (GET /posts)
+const SORTS = ["newest", "views", "downloads"];
+const DEFAULT_LIMIT = 12;
+const MAX_LIMIT = 50;
+const MAX_PAGE = 10000;
+const MAX_SEARCH_LENGTH = 100;
+const MAX_SEARCH_WORDS = 5;
+const OBJECT_ID = /^[a-f\d]{24}$/i;
+// Duoi tep chinh loc duoc: moi duoi cua tai lieu va video
+const FILE_EXTS = (() => {
+    const formats = publicUpload_config_1.default.getFormats();
+    return [...new Set([...formats.document, ...formats.video])];
+})();
 class InvalidInputError extends Error {
 }
 const fail = (message) => {
@@ -219,8 +233,70 @@ const create = (req, res, next) => runParser(res, next, () => {
         thumbnail });
     res.locals.postInput = input;
 });
+// Gia tri dau tien cua 1 tham so query (gui lap ?a=1&a=2 thi Express tra mang); khong phai chuoi thi "".
+const firstQuery = (value) => {
+    const first = Array.isArray(value) ? value[0] : value;
+    return typeof first === "string" ? first.trim() : "";
+};
+// Tham so nhieu gia tri: "ly,hoa" hoac ?subject=ly&subject=hoa. Chi giu gia tri hop le, bo trung.
+const queryList = (value, allowed, convert) => {
+    const raw = (Array.isArray(value) ? value : [value]).filter((item) => typeof item === "string");
+    const values = raw
+        .flatMap((item) => item.split(","))
+        .map((item) => convert(item.trim().toLowerCase()))
+        .filter((item) => allowed.includes(item));
+    return [...new Set(values)];
+};
+// So nguyen trong khoang [min, max]; sai thi dung mac dinh, lon qua thi lay max.
+const queryInt = (value, fallback, min, max) => {
+    const raw = firstQuery(value);
+    const number = Number(raw);
+    if (!raw || !Number.isInteger(number) || number < min) {
+        return fallback;
+    }
+    return Math.min(number, max);
+};
+const isOn = (value) => ["1", "true"].includes(firstQuery(value).toLowerCase());
+// Tu khoa tim kiem: bo dau, viet thuong, toi da 5 tu
+const parseWords = (value) => {
+    const text = publicText_helper_1.default.normalize(firstQuery(value).slice(0, MAX_SEARCH_LENGTH));
+    const words = text.split(" ").filter(Boolean);
+    return [...new Set(words)].slice(0, MAX_SEARCH_WORDS);
+};
+// GET /v1/public/posts. Gia tri khong hop le thi bo qua, khong bao loi.
+// mine=1 bat buoc dang nhap (chay sau optionalUser). Ket qua dat vao res.locals.postQuery.
+const list = (req, res, next) => {
+    const query = req.query || {};
+    const mine = isOn(query.mine);
+    if (mine && !res.locals.publicUser) {
+        return res.status(401).json({ status: false, message: "Unauthorized" });
+    }
+    const kind = firstQuery(query.kind).toLowerCase();
+    const sort = firstQuery(query.sort).toLowerCase();
+    const excludeId = firstQuery(query.exclude);
+    const postQuery = {
+        mine,
+        kind: KINDS.includes(kind) ? kind : null,
+        subjects: queryList(query.subject, SUBJECTS, String),
+        grades: queryList(query.grade, GRADES, Number),
+        docTypes: queryList(query.docType, DOC_TYPES, String),
+        exts: queryList(query.ext, FILE_EXTS, String),
+        hasAnswer: isOn(query.hasAnswer),
+        words: parseWords(query.q),
+        excludeId: OBJECT_ID.test(excludeId) ? excludeId : null,
+        sort: SORTS.includes(sort) ? sort : "newest",
+        page: queryInt(query.page, 1, 1, MAX_PAGE),
+        limit: queryInt(query.limit, DEFAULT_LIMIT, 1, MAX_LIMIT),
+    };
+    res.locals.postQuery = postQuery;
+    return next();
+};
+// id bai dang hop le (ObjectId 24 ky tu hex)
+const isPostId = (id) => typeof id === "string" && OBJECT_ID.test(id);
 const postValidate = {
     parsePostInfo,
     create,
+    list,
+    isPostId,
 };
 exports.default = postValidate;

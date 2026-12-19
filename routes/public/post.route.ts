@@ -9,10 +9,14 @@ import postValidate from "../../validates/public/post.validate";
 import postController from "../../controllers/public/post.controller";
 
 const { requireApp } = publicAppMiddleware;
-const { requireUser } = publicAuthMiddleware;
+const { requireUser, optionalUser } = publicAuthMiddleware;
 const { requireDatabase } = publicDatabaseMiddleware;
 
 const createRateLimit = rateLimit({ windowMs: 60 * 1000, max: 20 });
+
+router.get("/", requireApp, optionalUser, postValidate.list, requireDatabase, postController.list);
+
+router.get("/:id", requireApp, optionalUser, requireDatabase, postController.detail);
 
 router.post(
   "/",

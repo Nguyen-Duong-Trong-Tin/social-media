@@ -24,7 +24,7 @@ Cập nhật: 19/12/2026 · Backend: `social-media` (phần `/v1/public`) · Kh�
 - [x] **BE-1** · Nền móng: cấu hình, nhận diện app, chờ DB, kết nối kho B2, đặt CORS, kiểm chứng B2
 - [x] **BE-2** · Xin URL tải lên, hủy tệp, xem dung lượng đã dùng
 - [x] **BE-3** · Tạo bài đăng *(19/12, chạy thử thật trên B2 + Atlas: đạt hết. `toListItem(post)` không cần viewer; BE-5 dùng lại `postValidate.parsePostInfo(body, kind, partial)` để sửa bài)*
-- [ ] **BE-4** · Danh sách và chi tiết
+- [x] **BE-4** · Danh sách và chi tiết *(19/12, chạy thử thật: đạt hết. `grade`, `docType` cũng nhận nhiều giá trị; BE-5 dùng lại `postService.findVisible(app, id, viewer)` cho luật 404)*
 - [ ] **BE-5** · Sửa, xóa, đếm lượt xem và lượt tải
 - [ ] **BE-6** · Viết tài liệu API, rà soát backend, deploy
 - [ ] **FE-1** · `api.js`: gửi tên app, hàm tải tệp có %, quay lại trang cũ sau đăng nhập
@@ -223,7 +223,7 @@ Gốc `/v1/public`. Mọi endpoint dưới đây cần header `X-App-Name`. Cộ
 | POST | `/posts/:id/view` | không | +1 lượt xem (frontend gọi 1 lần mỗi phiên) |
 | POST | `/posts/:id/download` | tùy | Kiểm tra quyền tải, +1 lượt tải, trả `{ url, fileName, size }` (cách tải: mục 3.4) |
 
-Query của `GET /posts`: `kind`, `subject` (nhiều giá trị cách nhau dấu phẩy), `grade`, `docType`, `ext` (nhiều giá trị), `hasAnswer=1`, `q` (tìm không dấu, mọi từ đều phải khớp), `sort` = `newest` | `views` | `downloads` (mặc định `newest`), `page` (mặc định 1), `limit` (mặc định 12, tối đa 50), `mine=1`, `exclude=<id>`.
+Query của `GET /posts`: `kind`, `subject`, `grade`, `docType`, `ext` (4 tham số này nhận nhiều giá trị cách nhau dấu phẩy, ví dụ `grade=11,12`; giá trị sai thì bỏ qua), `hasAnswer=1`, `q` (tìm không dấu, mọi từ đều phải khớp), `sort` = `newest` | `views` | `downloads` (mặc định `newest`), `page` (mặc định 1), `limit` (mặc định 12, tối đa 50), `mine=1`, `exclude=<id>`.
 
 - Mỗi phần tử danh sách: `id, kind, title, subject, subjectLabel, grade, docType, docTypeLabel, hasAnswer, tags, visibility, file { name, size, ext }, durationSec, thumbnailUrl, owner { name, picture }, stats, createdAt`.
 - Danh sách trả `{ items, pagination: { page, limit, total, totalPages } }`.

@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import publicUploadConfig from "../../configs/publicUpload.config";
 import {
   EPublicPostKind,
+  EPublicPostVisibility,
   EPublicUploadPurpose,
   EPublicUploadStatus,
 } from "../../enums/publicPost.enum";
@@ -12,7 +13,11 @@ import IPublicPost, { IPublicPostFile } from "../../interfaces/publicPost.interf
 import PublicPostModel from "../../models/publicPost.model";
 import PublicUploadModel from "../../models/publicUpload.model";
 import { PublicUser } from "../../utils/publicToken.util";
-import { PublicPostInput } from "../../validates/public/post.validate";
+import postValidate, {
+  PublicPostInput,
+  PublicPostListQuery,
+  PublicPostSort,
+} from "../../validates/public/post.validate";
 import storageService from "./storage.service";
 
 const FILE_NOT_FOUND = "File not found or already used, please upload again";
@@ -268,8 +273,105 @@ const toDetail = async (post: IPublicPost, viewer?: PublicUser | null) => {
   };
 };
 
+// Sap phu theo _id de phan trang on dinh khi nhieu bai cung gia tri
+const SORT_FIELDS: Record<PublicPostSort, Record<string, 1 | -1>> = {
+  newest: { createdAt: -1, _id: -1 },
+  views: { "stats.views": -1, _id: -1 },
+  downloads: { "stats.downloads": -1, _id: -1 },
+};
+
+// Truong khong can cho danh sach (va khong bao gio tra ra ngoai)
+const LIST_EXCLUDED_FIELDS = "-searchText -description -attachments -owner.email";
+
+// GET /posts. viewer: nguoi xem da dang nhap (bat buoc khi mine = true, validate da kiem tra).
+const list = async ({
+  app,
+  viewer,
+  query,
+}: {
+  app: string;
+  viewer: PublicUser | null;
+  query: PublicPostListQuery;
+}) => {
+  const filter: Record<string, unknown> = { app, deleted: false };
+
+  if (query.mine && viewer) {
+    filter["owner.id"] = viewer.id;
+  } else {
+    filter.visibility = EPublicPostVisibility.public;
+  }
+  if (query.kind) filter.kind = query.kind;
+  if (query.subjects.length) filter.subject = { $in: query.subjects };
+  if (query.grades.length) filter.grade = { $in: query.grades };
+  if (query.docTypes.length) filter.docType = { $in: query.docTypes };
+  if (query.exts.length) filter["file.ext"] = { $in: query.exts };
+  if (query.hasAnswer) filter.hasAnswer = true;
+  if (query.excludeId) filter._id = { $ne: new mongoose.Types.ObjectId(query.excludeId) };
+  if (query.words.length) {
+    // Tu nao cung phai co trong searchText (chuoi da bo dau)
+    filter.$and = query.words.map((word) => ({
+      searchText: { $regex: publicTextHelper.escapeRegex(word) },
+    }));
+  }
+
+  const { page, limit } = query;
+  const [total, posts] = await Promise.all([
+    PublicPostModel.countDocuments(filter),
+    PublicPostModel.find(filter)
+      .sort(SORT_FIELDS[query.sort])
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .select(LIST_EXCLUDED_FIELDS)
+      .lean(),
+  ]);
+
+  // Ky URL la phep tinh cuc bo, khong goi kho qua mang
+  const items = await Promise.all(posts.map((post) => toListItem(post as unknown as IPublicPost)));
+
+  return {
+    items,
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+    },
+  };
+};
+
+// Bai nguoi xem duoc phep thay: cung app, chua xoa, public hoac la chu bai.
+// Khong thoa (ke ca id sai dinh dang) -> 404 "Post not found". BE-5 dung lai cho sua, xoa, tai.
+const findVisible = async (app: string, id: unknown, viewer?: PublicUser | null) => {
+  if (!postValidate.isPostId(id)) {
+    throw new PublicHttpError(404, "Post not found");
+  }
+
+  const post = (await PublicPostModel.findOne({ _id: id, app, deleted: false }).lean()) as
+    | IPublicPost
+    | null;
+  const isOwner = Boolean(post && viewer && post.owner.id === viewer.id);
+  if (!post || (post.visibility !== EPublicPostVisibility.public && !isOwner)) {
+    throw new PublicHttpError(404, "Post not found");
+  }
+  return post;
+};
+
+// GET /posts/:id
+const detail = async ({
+  app,
+  id,
+  viewer,
+}: {
+  app: string;
+  id: unknown;
+  viewer: PublicUser | null;
+}) => toDetail(await findVisible(app, id, viewer), viewer);
+
 const postService = {
   create,
+  list,
+  detail,
+  findVisible,
   toListItem,
   toDetail,
 };

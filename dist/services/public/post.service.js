@@ -19,6 +19,7 @@ const publicError_helper_1 = require("../../helpers/publicError.helper");
 const publicText_helper_1 = __importDefault(require("../../helpers/publicText.helper"));
 const publicPost_model_1 = __importDefault(require("../../models/publicPost.model"));
 const publicUpload_model_1 = __importDefault(require("../../models/publicUpload.model"));
+const post_validate_1 = __importDefault(require("../../validates/public/post.validate"));
 const storage_service_1 = __importDefault(require("./storage.service"));
 const FILE_NOT_FOUND = "File not found or already used, please upload again";
 // Tep trong yeu cau: tep chinh, tai lieu kem, anh bia (muc 3.1 buoc 3)
@@ -205,8 +206,85 @@ const toDetail = (post, viewer) => __awaiter(void 0, void 0, void 0, function* (
             });
         }))), isOwner, canDownload: post.allowDownload || isOwner, updatedAt: post.updatedAt });
 });
+// Sap phu theo _id de phan trang on dinh khi nhieu bai cung gia tri
+const SORT_FIELDS = {
+    newest: { createdAt: -1, _id: -1 },
+    views: { "stats.views": -1, _id: -1 },
+    downloads: { "stats.downloads": -1, _id: -1 },
+};
+// Truong khong can cho danh sach (va khong bao gio tra ra ngoai)
+const LIST_EXCLUDED_FIELDS = "-searchText -description -attachments -owner.email";
+// GET /posts. viewer: nguoi xem da dang nhap (bat buoc khi mine = true, validate da kiem tra).
+const list = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, viewer, query, }) {
+    const filter = { app, deleted: false };
+    if (query.mine && viewer) {
+        filter["owner.id"] = viewer.id;
+    }
+    else {
+        filter.visibility = publicPost_enum_1.EPublicPostVisibility.public;
+    }
+    if (query.kind)
+        filter.kind = query.kind;
+    if (query.subjects.length)
+        filter.subject = { $in: query.subjects };
+    if (query.grades.length)
+        filter.grade = { $in: query.grades };
+    if (query.docTypes.length)
+        filter.docType = { $in: query.docTypes };
+    if (query.exts.length)
+        filter["file.ext"] = { $in: query.exts };
+    if (query.hasAnswer)
+        filter.hasAnswer = true;
+    if (query.excludeId)
+        filter._id = { $ne: new mongoose_1.default.Types.ObjectId(query.excludeId) };
+    if (query.words.length) {
+        // Tu nao cung phai co trong searchText (chuoi da bo dau)
+        filter.$and = query.words.map((word) => ({
+            searchText: { $regex: publicText_helper_1.default.escapeRegex(word) },
+        }));
+    }
+    const { page, limit } = query;
+    const [total, posts] = yield Promise.all([
+        publicPost_model_1.default.countDocuments(filter),
+        publicPost_model_1.default.find(filter)
+            .sort(SORT_FIELDS[query.sort])
+            .skip((page - 1) * limit)
+            .limit(limit)
+            .select(LIST_EXCLUDED_FIELDS)
+            .lean(),
+    ]);
+    // Ky URL la phep tinh cuc bo, khong goi kho qua mang
+    const items = yield Promise.all(posts.map((post) => toListItem(post)));
+    return {
+        items,
+        pagination: {
+            page,
+            limit,
+            total,
+            totalPages: Math.ceil(total / limit),
+        },
+    };
+});
+// Bai nguoi xem duoc phep thay: cung app, chua xoa, public hoac la chu bai.
+// Khong thoa (ke ca id sai dinh dang) -> 404 "Post not found". BE-5 dung lai cho sua, xoa, tai.
+const findVisible = (app, id, viewer) => __awaiter(void 0, void 0, void 0, function* () {
+    if (!post_validate_1.default.isPostId(id)) {
+        throw new publicError_helper_1.PublicHttpError(404, "Post not found");
+    }
+    const post = (yield publicPost_model_1.default.findOne({ _id: id, app, deleted: false }).lean());
+    const isOwner = Boolean(post && viewer && post.owner.id === viewer.id);
+    if (!post || (post.visibility !== publicPost_enum_1.EPublicPostVisibility.public && !isOwner)) {
+        throw new publicError_helper_1.PublicHttpError(404, "Post not found");
+    }
+    return post;
+});
+// GET /posts/:id
+const detail = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, id, viewer, }) { return toDetail(yield findVisible(app, id, viewer), viewer); });
 const postService = {
     create,
+    list,
+    detail,
+    findVisible,
     toListItem,
     toDetail,
 };
