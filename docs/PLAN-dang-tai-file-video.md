@@ -23,7 +23,7 @@ Cập nhật: 19/12/2026 · Backend: `social-media` (phần `/v1/public`) · Kh�
   - `kho-tai-lieu-static` chuyển sang nhánh (0.4): AI làm ở FE-1. Không cần cài `jq` hay chuẩn bị `test.pdf`, `test.mp4`: AI tự chạy phần Tự kiểm tra
 - [x] **BE-1** · Nền móng: cấu hình, nhận diện app, chờ DB, kết nối kho B2, đặt CORS, kiểm chứng B2
 - [x] **BE-2** · Xin URL tải lên, hủy tệp, xem dung lượng đã dùng
-- [ ] **BE-3** · Tạo bài đăng
+- [x] **BE-3** · Tạo bài đăng *(19/12, chạy thử thật trên B2 + Atlas: đạt hết. `toListItem(post)` không cần viewer; BE-5 dùng lại `postValidate.parsePostInfo(body, kind, partial)` để sửa bài)*
 - [ ] **BE-4** · Danh sách và chi tiết
 - [ ] **BE-5** · Sửa, xóa, đếm lượt xem và lượt tải
 - [ ] **BE-6** · Viết tài liệu API, rà soát backend, deploy
