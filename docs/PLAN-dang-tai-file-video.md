@@ -28,7 +28,7 @@ Cập nhật: 19/12/2026 · Backend: `social-media` (phần `/v1/public`) · Kh�
 - [x] **BE-5** · Sửa, xóa, đếm lượt xem và lượt tải *(19/12, chạy thử thật: đạt hết. `attachment` đếm từ 0. Tệp xóa lỗi trên kho: từ BE-6 được xóa lại sau, xem `cleanAfter` ở 3.3)*
 - [x] **BE-6** · Viết tài liệu API, rà soát backend, deploy *(19/12: tài liệu, danh sách endpoint, rà soát + sửa 2 lỗi (hạn mức khi gửi cùng lúc, tệp xuất hiện lại khi PUT bằng URL cũ); chạy lại thử BE-3 → BE-5 đạt hết. Đã merge vào `main`, Vercel deploy bản thật. Sửa thêm: request đầu tiên sau khi Vercel khởi động lại bị 503 vì chưa kịp kết nối MongoDB → `requireDatabase` chờ tới 8 giây và chờ cả lần kết nối lại)*
 - [x] **FE-1** · `api.js`: gửi tên app, hàm tải tệp có %, quay lại trang cũ sau đăng nhập *(20/12, chạy thử bằng Chrome thật: đạt hết, tải xuống ra đúng tên "Đề thi thử.pdf". `abort()` và lỗi tải lên tự gọi `cancelUpload`; `KTL.fileIcon(ext)` trả thẻ `<span class="file-icon ...">`)*
-- [ ] **FE-2** · Trang đăng: chọn loại, kéo thả, thanh %, hủy tệp
+- [x] **FE-2** · Trang đăng: chọn loại, kéo thả, thanh %, hủy tệp *(20/12, chạy thử bằng Chrome thật: 62 mục đạt, gồm mạng chậm, mất mạng rồi bấm Thử lại, bấm X giữa chừng, đọc thời lượng video. `KTL.uploadState` = `{ kind, main, attachments, durationSec, config }`, mỗi tệp `{ file, purpose, status, key }`; `KTL.uploadIsBusy()`; form phát sự kiện `upload-change` mỗi khi tệp đổi trạng thái, FE-3 dùng để khóa / mở nút Đăng)*
 - [ ] **FE-3** · Trang đăng: thông tin, quyền xem, nút Đăng, "Bài đăng của tôi"
 - [ ] **FE-4** · Kho tài liệu: lọc, tìm, sắp xếp, phân trang
 - [ ] **FE-5** · Chi tiết tài liệu: xem trước, tải xuống, sửa và xóa
