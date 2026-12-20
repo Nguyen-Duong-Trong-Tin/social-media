@@ -27,7 +27,7 @@ Cập nhật: 19/12/2026 · Backend: `social-media` (phần `/v1/public`) · Kh�
 - [x] **BE-4** · Danh sách và chi tiết *(19/12, chạy thử thật: đạt hết. `grade`, `docType` cũng nhận nhiều giá trị; BE-5 dùng lại `postService.findVisible(app, id, viewer)` cho luật 404)*
 - [x] **BE-5** · Sửa, xóa, đếm lượt xem và lượt tải *(19/12, chạy thử thật: đạt hết. `attachment` đếm từ 0. Tệp xóa lỗi trên kho: từ BE-6 được xóa lại sau, xem `cleanAfter` ở 3.3)*
 - [x] **BE-6** · Viết tài liệu API, rà soát backend, deploy *(19/12: tài liệu, danh sách endpoint, rà soát + sửa 2 lỗi (hạn mức khi gửi cùng lúc, tệp xuất hiện lại khi PUT bằng URL cũ); chạy lại thử BE-3 → BE-5 đạt hết. Đã merge vào `main`, Vercel deploy bản thật. Sửa thêm: request đầu tiên sau khi Vercel khởi động lại bị 503 vì chưa kịp kết nối MongoDB → `requireDatabase` chờ tới 8 giây và chờ cả lần kết nối lại)*
-- [ ] **FE-1** · `api.js`: gửi tên app, hàm tải tệp có %, quay lại trang cũ sau đăng nhập
+- [x] **FE-1** · `api.js`: gửi tên app, hàm tải tệp có %, quay lại trang cũ sau đăng nhập *(20/12, chạy thử bằng Chrome thật: đạt hết, tải xuống ra đúng tên "Đề thi thử.pdf". `abort()` và lỗi tải lên tự gọi `cancelUpload`; `KTL.fileIcon(ext)` trả thẻ `<span class="file-icon ...">`)*
 - [ ] **FE-2** · Trang đăng: chọn loại, kéo thả, thanh %, hủy tệp
 - [ ] **FE-3** · Trang đăng: thông tin, quyền xem, nút Đăng, "Bài đăng của tôi"
 - [ ] **FE-4** · Kho tài liệu: lọc, tìm, sắp xếp, phân trang
