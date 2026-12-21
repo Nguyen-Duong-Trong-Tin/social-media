@@ -39,7 +39,7 @@ Cập nhật: 19/12/2026 · Backend: `social-media` (phần `/v1/public`) · Kh�
   - [ ] **MR-2** · Video bằng link YouTube
   - [ ] **MR-3** · Trang chủ và bộ lọc dùng số liệu thật *(khối "Tiếp tục học" đã làm ở TD-5 của [PLAN-luu-tien-do-xem.md](PLAN-luu-tien-do-xem.md), theo tài khoản)*
   - [ ] **MR-4** · Trang cá nhân: quản lý bài đăng *(lịch sử xem đã làm ở TD-5 của [PLAN-luu-tien-do-xem.md](PLAN-luu-tien-do-xem.md), theo tài khoản)*
-  - [ ] **MR-5** · Bình luận, hỏi đáp
+  - [x] **MR-5** · Bình luận, hỏi đáp *(đã thay bằng [PLAN-hoi-dap-theo-bai.md](PLAN-hoi-dap-theo-bai.md) — không làm riêng nữa)*
   - [ ] **MR-6** · Đánh giá sao
   - [ ] **MR-7** · Tự dọn tệp đã tải lên nhưng không đăng
   - [ ] **MR-8** · Tải video rất lớn theo từng phần
@@ -765,7 +765,9 @@ ca-nhan.html dùng dữ liệu thật: thông tin tài khoản Google (KTL.getUs
 Viết tiếp assets/js/ca-nhan.js (đã có phần lịch sử xem). Báo lại file đã đổi. Không commit.
 ```
 
-### MR-5 · Bình luận, hỏi đáp
+### MR-5 · Bình luận, hỏi đáp *(đã thay thế)*
+
+> **Không làm mục này nữa.** Chức năng bình luận / hỏi đáp đã được thiết kế và làm đầy đủ hơn (chat realtime qua Ably, hộp hỏi đáp `tin-nhan.html`, trả lời, cảm xúc, ghim, chặn người, theo dõi) trong [PLAN-hoi-dap-theo-bai.md](PLAN-hoi-dap-theo-bai.md).
 
 ```text
 Đọc social-media/docs/PLAN-dang-tai-file-video.md (mục 1 và 3) rồi làm bước MR-5 ở backend social-media (phần public) và frontend kho-tai-lieu-static.
