@@ -1,10 +1,11 @@
 # API public
 
-Nhóm API dành cho frontend bên ngoài gọi vào để dùng 4 chức năng: **trò chuyện với AI**, **đăng nhập bằng Google**, **đăng tài liệu & video** và **lưu tiến độ xem video theo tài khoản**.
+Nhóm API dành cho frontend bên ngoài gọi vào để dùng 5 chức năng: **trò chuyện với AI**, **đăng nhập bằng Google**, **đăng tài liệu & video**, **lưu tiến độ xem video theo tài khoản** và **hỏi đáp theo bài đăng**.
 
 - Trò chuyện với AI và đăng nhập Google không dùng MongoDB, nên vẫn chạy khi database đang tạm dừng.
 - Tài liệu & video cần MongoDB (lưu bài đăng) và kho lưu file Backblaze B2 (lưu tệp). Khi một trong hai chưa sẵn sàng, chỉ các endpoint này trả 503; hai chức năng kia vẫn chạy.
 - Tiến độ xem video cần MongoDB (không cần kho lưu file).
+- Hỏi đáp theo bài đăng cần MongoDB; tin mới đến ngay khi có Ably (`ABLY_API_KEY`), không có thì frontend hỏi lại server.
 - Gọi được từ mọi domain (CORS mở), trả về JSON dạng `{ status, message, data }`.
 - Địa chỉ gốc: `https://social-media-taupe-pi.vercel.app/v1/public`
 - Mở địa chỉ gốc bằng trình duyệt để xem danh sách endpoint.
@@ -16,6 +17,7 @@ Nhóm API dành cho frontend bên ngoài gọi vào để dùng 4 chức năng: 
 | `GET` | `/v1/public/auth/me` | Lấy thông tin người dùng từ token |
 | | `/v1/public/uploads/...`, `/v1/public/posts/...` | Đăng, xem, sửa, xóa, tải tài liệu & video (mục 3) |
 | | `/v1/public/progress/...` | Lưu, đọc, xóa phút đã xem của từng video theo tài khoản (mục 4) |
+| | `/v1/public/chat/...` | Hỏi đáp theo bài đăng: tin, cảm xúc, ghim, hộp tin, token realtime (mục 5) |
 
 ---
 
@@ -548,9 +550,181 @@ Sắp theo `watchedAt` mới nhất trước. Mục có bài đã xóa, không c
 
 ---
 
+## 5. Hỏi đáp theo bài đăng
+
+Mỗi bài đăng (tài liệu hoặc video) có một phòng hỏi đáp riêng. Ai xem được bài thì **đọc** được hỏi đáp, kể cả khách; **gửi tin** cần đăng nhập Google. Người đăng bài là trưởng phòng: ghim tin, xóa tin bất kỳ, chặn một người gửi tin, tắt / bật hỏi đáp của bài (`allowQuestions` trong `PATCH /posts/:id`). Tin mới đến ngay nhờ **Ably**; Ably chưa cấu hình hoặc đang lỗi thì frontend hỏi lại server.
+
+**Quy ước chung**: header `X-App-Name` như mục 3. Không bao giờ trả email hay id Google; mỗi người có một **mã ẩn danh `userKey`** (16 ký tự, cố định theo app + tài khoản) để biết "tin của tôi", ai thả cảm xúc, ai đang trực tuyến. `createdAt` là chuỗi ISO. Thiết kế đầy đủ: `docs/PLAN-hoi-dap-theo-bai.md`.
+
+### 5.1 Luồng
+
+```
+Mở bài        GET  /chat/posts/:postId/messages   30 tin mới nhất + tin ghim + quyền của tôi
+              POST /chat/realtime-token { postId } (đã đăng nhập) → token Ably chỉ cho kênh của bài
+              trình duyệt nghe kênh qa:<app>:<postId>, vào presence (đang trực tuyến)
+Gửi câu hỏi   POST /chat/posts/:postId/messages   lưu MongoDB → server đẩy "message.created" lên Ably
+Đang soạn tin trình duyệt cập nhật presence { typing: true } (không qua server)
+Mất kết nối   kết nối lại thì GET messages?after=<id tin cuối> lấy bù
+Không có Ably GET messages?after=<id tin cuối> mỗi 10 giây (khách 30 giây) khi khối hỏi đáp đang hiện
+```
+
+### 5.2 Danh sách endpoint
+
+"có" = cần `Authorization: Bearer <token>`; "tùy" = không bắt buộc.
+
+| Method | Đường dẫn | Đăng nhập | Chức năng |
+|---|---|---|---|
+| `GET` | `/chat/posts/:postId/messages` | tùy | Tin của phòng + tin ghim + quyền của tôi |
+| `POST` | `/chat/posts/:postId/messages` | có | Gửi tin / trả lời một tin (201) |
+| `DELETE` | `/chat/messages/:id` | có | Xóa tin (tác giả hoặc chủ bài) |
+| `PUT` | `/chat/messages/:id/reactions` | có | Thả / bỏ cảm xúc của mình |
+| `PUT` | `/chat/messages/:id/pin` | có | Ghim / bỏ ghim (chủ bài) |
+| `PUT` | `/chat/messages/:id/block-author` | có | Chặn / bỏ chặn người viết tin này (chủ bài) |
+| `PUT` | `/chat/posts/:postId/membership` | có | Theo dõi phòng, tắt thông báo |
+| `POST` | `/chat/posts/:postId/read` | có | Đánh dấu đã đọc tới bây giờ |
+| `GET` | `/chat/inbox` | có | Hộp tin: các phòng tôi theo dõi |
+| `GET` | `/chat/unread` | có | Số phòng có tin chưa đọc (cho biểu tượng "Tin nhắn") |
+| `POST` | `/chat/realtime-token` | có | Token Ably cho kênh của một bài |
+
+### 5.3 Dạng dữ liệu
+
+**Tin**
+
+```json
+{
+  "id": "6b28e21b829d7576fe36dbee",
+  "content": "Không em nhé, T = 2π√(m/k).",
+  "author": { "name": "Cô Thu Hà", "picture": "https://...", "userKey": "6075ac9271be7037", "isPostOwner": true },
+  "replyTo": { "id": "6b28e21b829d7576fe36dbe1", "authorName": "Lê Trịnh", "excerpt": "Chu kì có phụ thuộc biên độ không?", "deleted": false },
+  "reactions": [{ "emoji": "👍", "count": 2, "userKeys": ["6075ac9271be7037", "2f7bf58244576488"] }],
+  "pinned": false,
+  "deleted": false,
+  "deletedBy": null,
+  "createdAt": "2026-12-21T08:23:55.369Z"
+}
+```
+
+- Tin đã xóa vẫn trả (giữ chỗ trong hội thoại): `content` rỗng, `replyTo` `null`, không có cảm xúc, `deletedBy` = `"author"` hoặc `"owner"`.
+- Tin trả lời một tin đã bị xóa: `replyTo.deleted` = `true`, `replyTo.excerpt` rỗng.
+- `excerpt` tối đa 80 ký tự.
+
+**`GET /chat/posts/:postId/messages`** — query `limit` (1–50, mặc định 30), `before=<id>` (tin cũ hơn tin này), `after=<id>` (tin mới hơn tin này). Tin luôn sắp **cũ → mới**.
+
+```js
+{
+  "items": [ /* tin */ ],
+  "hasMore": true,
+  "pinned": [ /* tối đa 3 tin ghim, mới ghim trước */ ],
+  "room": { "allowQuestions": true, "messageCount": 42, "isOwner": false, "canSend": true, "reason": null },
+  "me": { "userKey": "2f7bf58244576488", "following": true, "muted": false }
+}
+```
+
+- `hasMore`: không có `after` thì là "còn tin cũ hơn"; có `after` thì là "còn tin mới hơn" (gọi tiếp với `after` = id tin cuối).
+- `room.reason` khi `canSend` = `false`: `"login"` (khách), `"closed"` (chủ bài tắt hỏi đáp), `"blocked"` (bị chủ bài chặn). Chủ bài luôn gửi được.
+- `me` = `null` với khách.
+
+**Mục hộp tin** (`GET /chat/inbox`)
+
+```json
+{
+  "post": { "id": "...", "kind": "video", "title": "Sóng cơ – Giao thoa sóng", "subject": "ly", "subjectLabel": "Vật lí",
+            "thumbnailUrl": "https://...", "owner": { "name": "Cô Thu Hà", "picture": "" } },
+  "lastMessage": { "authorName": "Lê Trịnh", "excerpt": "Câu 32 đáp án B đúng không?", "userKey": "2f7bf58244576488" },
+  "lastMessageAt": "2026-12-21T08:27:33.602Z",
+  "messageCount": 12,
+  "unread": 3,
+  "muted": false,
+  "isOwner": true
+}
+```
+
+### 5.4 Body và query
+
+| Endpoint | Body / query | Kết quả |
+|---|---|---|
+| `POST /chat/posts/:postId/messages` | `{ "content": "...", "replyToId": "<id tin>" }` (`replyToId` tùy chọn) | tin vừa tạo |
+| `PUT /chat/messages/:id/reactions` | `{ "emoji": "👍", "on": true }`; emoji: 👍 ❤️ 😂 😮 😢 🙏 | `{ id, reactions }` |
+| `PUT /chat/messages/:id/pin` | `{ "pinned": true }` | tin |
+| `PUT /chat/messages/:id/block-author` | `{ "blocked": true }` | `{ userKey, authorName, blocked }` |
+| `PUT /chat/posts/:postId/membership` | `{ "following": true, "muted": false }` (ít nhất 1 trường) | `{ following, muted }` |
+| `POST /chat/posts/:postId/read` | – | `{ lastReadAt }` |
+| `GET /chat/inbox` | `filter` = `all` \| `unread` \| `mine` (bài của tôi), `page`, `limit` (1–50, mặc định 20) | `{ items, pagination, summary: { unreadRooms } }` |
+| `GET /chat/unread` | – | `{ unreadRooms }` |
+| `POST /chat/realtime-token` | `{ "postId": "..." }` | `{ enabled: true, tokenRequest, channel, userKey }` hoặc `{ enabled: false }` |
+
+- `content`: 1–2.000 ký tự sau khi bỏ khoảng trắng hai đầu; quá 2 dòng trống liền nhau được gộp lại.
+- Gửi tin: người gửi tự **theo dõi** phòng và coi như đã đọc tới tin mình gửi. Tin đầu tiên của phòng: người đăng bài cũng tự theo dõi.
+- Hộp tin: phòng tôi theo dõi (đã gửi tin, bài của tôi có người hỏi, hoặc bấm theo dõi), mới nhất trước. `unread` = số tin chưa xóa của người khác sau lần đọc cuối, tối đa 99. Bài đã xóa hoặc không còn xem được thì không hiện.
+- `/chat/unread` và `summary.unreadRooms` không tính phòng đã tắt thông báo.
+
+### 5.5 Quyền
+
+| Việc | Ai được |
+|---|---|
+| Đọc tin | Ai xem được bài (bài công khai; bài "Chỉ mình tôi" thì chỉ chủ bài), kể cả khách |
+| Gửi tin, trả lời | Đã đăng nhập, xem được bài, hỏi đáp đang bật, không bị chặn. Chủ bài gửi được cả khi đã tắt |
+| Thả / bỏ cảm xúc | Đã đăng nhập, xem được bài, không bị chặn |
+| Xóa tin | Tác giả, hoặc chủ bài |
+| Ghim, chặn người | Chủ bài (tối đa 3 tin ghim; không tự chặn mình) |
+
+Xóa bài đăng thì xóa luôn phòng, tin và người theo dõi của bài đó.
+
+### 5.6 Realtime với Ably
+
+- Kênh: `qa:<app>:<postId>`. Server đẩy sau khi đã lưu MongoDB:
+
+| Sự kiện | Dữ liệu |
+|---|---|
+| `message.created` | tin (như mục 5.3) |
+| `message.deleted` | `{ id, deletedBy }` |
+| `message.reactions` | `{ id, reactions }` |
+| `message.pinned` | `{ id, pinned }` |
+| `room.updated` | `{ allowQuestions }` (chủ bài bật / tắt hỏi đáp) |
+
+- Token: `POST /chat/realtime-token` trả `tokenRequest` sống 60 phút, `clientId` = `userKey`, quyền **chỉ** `subscribe` + `presence` trên kênh của bài đó. Trình duyệt không publish được, nên không giả mạo được tin.
+- Presence: data `{ name, picture, typing }`; "đang soạn tin" = cập nhật `typing: true` (tối đa 1 lần / 3 giây, tự về `false` sau 5 giây).
+- Khách không kết nối Ably, chỉ đọc qua `GET messages`.
+
+```js
+const realtime = new Ably.Realtime({
+  authCallback: (_params, callback) => {
+    KTL.request("/chat/realtime-token", { method: "POST", body: { postId } })
+      .then((data) => (data.enabled ? callback(null, data.tokenRequest) : callback("disabled", null)))
+      .catch((error) => callback(error.message, null));
+  },
+});
+const channel = realtime.channels.get("qa:kho-tai-lieu-static:" + postId);
+channel.subscribe("message.created", (message) => addMessage(message.data));
+channel.presence.enter({ name: user.name, picture: user.picture, typing: false });
+```
+
+Ably lỗi khi server đẩy tin thì request gửi tin vẫn thành công (lỗi chỉ ghi log), server bỏ qua Ably 30 giây rồi thử lại; frontend lấy bù bằng `after`.
+
+### 5.7 Giới hạn và lỗi
+
+| | |
+|---|---|
+| Gửi tin | 10 lần / phút mỗi tài khoản |
+| Thả cảm xúc | 30 lần / phút mỗi tài khoản |
+| Token realtime | 20 lần / phút mỗi tài khoản |
+| Còn lại | 60 lần / phút mỗi tài khoản (khách: mỗi IP) |
+
+| HTTP | Khi nào |
+|---|---|
+| 400 | Dữ liệu sai (nội dung rỗng / quá dài, emoji lạ, trả lời tin không có trong phòng, tự chặn mình...) |
+| 401 | Chưa đăng nhập hoặc token hết hạn |
+| 403 | Không có quyền: chưa được gửi (`closed`, `blocked`), không phải tác giả / chủ bài |
+| 404 | Bài hoặc tin không có, đã xóa, hoặc không xem được |
+| 409 | Đã có 3 tin ghim |
+| 429 | Gửi quá nhiều, xem header `Retry-After` |
+| 503 | MongoDB chưa sẵn sàng |
+
+---
+
 ## Biến môi trường
 
-Dùng lại các biến sẵn có: `GEMINI_API_KEY`, `GEMINI_MODEL`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URI`, `TOKEN_SECRET`, và `DATABASE_URL` cho tài liệu & video và tiến độ xem. Tiến độ xem không cần biến mới.
+Dùng lại các biến sẵn có: `GEMINI_API_KEY`, `GEMINI_MODEL`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URI`, `TOKEN_SECRET`, và `DATABASE_URL` cho tài liệu & video, tiến độ xem, hỏi đáp. Tiến độ xem không cần biến mới.
 
 Tài liệu & video bắt buộc có 5 biến của kho lưu file (thiếu thì các endpoint cần kho trả 503 `File storage is not configured`):
 
@@ -576,6 +750,8 @@ Các biến dưới đây đều không bắt buộc:
 | `PUBLIC_UPLOAD_QUOTA_MB` | `1024` | Hạn mức mỗi người mỗi app; `0` = không giới hạn |
 | `PUBLIC_UPLOAD_TOTAL_QUOTA_MB` | `9216` | Hạn mức cả kho (mọi app); `0` = không giới hạn |
 | `PUBLIC_UPLOAD_ALLOWED_EMAILS` | (trống) | Chỉ cho các email này đăng, ví dụ `a@gmail.com,@truong.edu.vn` (`@...` = cả tên miền). Trống = ai đăng nhập cũng được |
+| `ABLY_API_KEY` | (trống) | Khóa API của app Ably cho hỏi đáp realtime (cần quyền publish, subscribe, presence). Trên Vercel chọn kiểu **Sensitive**. Trống = không realtime, frontend hỏi lại server |
+| `PUBLIC_REALTIME` | theo `ABLY_API_KEY` | `ably` hoặc `none`. `none` = tắt realtime dù có khóa (vd chạy thử trên máy không tới được Ably) |
 
 Mặc định, đăng nhập Google của API public dùng chung redirect URI đã đăng ký `/v1/auth/google/callback`. Server phân biệt hai luồng nhờ tham số `state`, nên luồng đăng nhập cũ không bị ảnh hưởng.
 

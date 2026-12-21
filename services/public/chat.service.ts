@@ -24,6 +24,7 @@ import chatValidate, {
   PublicChatMessagesQuery,
   PublicChatSendInput,
 } from "../../validates/public/chat.validate";
+import realtimeService from "./realtime.service";
 import storageService from "./storage.service";
 
 // Hoi dap theo bai dang (docs/PLAN-hoi-dap-theo-bai.md muc 3.1 - 3.3).
@@ -173,9 +174,9 @@ const retryOnDuplicate = async <T>(run: () => Promise<T>): Promise<T> => {
   }
 };
 
-// Day su kien realtime sau khi da ghi DB. HD-3 noi sang realtime.service (Ably); loi khi day khong lam hong request.
-const notify = async (_app: string, _postId: unknown, _name: string, _data: unknown) => {
-  // Chua co realtime o HD-1
+// Day su kien realtime (muc 3.4) sau khi da ghi DB. Loi khi day chi ghi log, request van thanh cong.
+const notify = async (app: string, postId: unknown, name: string, data: unknown) => {
+  await realtimeService.publish(app, postId, name, data);
 };
 
 // GET /chat/posts/:postId/messages
@@ -824,6 +825,18 @@ const removeForPost = async (app: string, postId: unknown) => {
   };
 };
 
+// POST /chat/realtime-token: token Ably chi cho kenh cua 1 bai (subscribe + presence).
+// Chua cau hinh Ably -> { enabled: false }, trinh duyet tu hoi lai server.
+const realtimeToken = async ({ app, postId, user }: { app: string; postId: unknown; user: PublicUser }) => {
+  const post = await findReadablePost(app, postId, user);
+  if (!realtimeService.isEnabled()) {
+    return { enabled: false };
+  }
+  const userKey = publicTokenUtil.userKey(app, user.id);
+  const { channel, tokenRequest } = await realtimeService.createTokenRequest(app, post._id, userKey);
+  return { enabled: true, tokenRequest, channel, userKey };
+};
+
 const chatService = {
   messages,
   send,
@@ -836,5 +849,6 @@ const chatService = {
   inbox,
   unread,
   removeForPost,
+  realtimeToken,
 };
 export default chatService;

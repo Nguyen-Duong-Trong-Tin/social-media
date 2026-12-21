@@ -23,6 +23,7 @@ const byUser = (_req, res) => {
 const sendRateLimit = (0, rateLimit_middleware_1.default)({ windowMs: 60 * 1000, max: 10, keyBy: byUser });
 const defaultRateLimit = (0, rateLimit_middleware_1.default)({ windowMs: 60 * 1000, max: 60, keyBy: byUser });
 const reactRateLimit = (0, rateLimit_middleware_1.default)({ windowMs: 60 * 1000, max: 30, keyBy: byUser });
+const tokenRateLimit = (0, rateLimit_middleware_1.default)({ windowMs: 60 * 1000, max: 20, keyBy: byUser });
 // Hoi dap theo bai dang: docs/PLAN-hoi-dap-theo-bai.md muc 3.3
 router.get("/posts/:postId/messages", requireApp, optionalUser, defaultRateLimit, chat_validate_1.default.messages, requireDatabase, chat_controller_1.default.messages);
 router.post("/posts/:postId/messages", requireApp, requireUser, sendRateLimit, chat_validate_1.default.send, requireDatabase, chat_controller_1.default.send);
@@ -34,4 +35,5 @@ router.put("/posts/:postId/membership", requireApp, requireUser, defaultRateLimi
 router.post("/posts/:postId/read", requireApp, requireUser, defaultRateLimit, requireDatabase, chat_controller_1.default.read);
 router.get("/inbox", requireApp, requireUser, defaultRateLimit, chat_validate_1.default.inbox, requireDatabase, chat_controller_1.default.inbox);
 router.get("/unread", requireApp, requireUser, defaultRateLimit, requireDatabase, chat_controller_1.default.unread);
+router.post("/realtime-token", requireApp, requireUser, tokenRateLimit, requireDatabase, chat_controller_1.default.realtimeToken);
 exports.default = router;

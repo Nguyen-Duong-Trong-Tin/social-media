@@ -22,6 +22,7 @@ const byUser = (_req: Request, res: Response) => {
 const sendRateLimit = rateLimit({ windowMs: 60 * 1000, max: 10, keyBy: byUser });
 const defaultRateLimit = rateLimit({ windowMs: 60 * 1000, max: 60, keyBy: byUser });
 const reactRateLimit = rateLimit({ windowMs: 60 * 1000, max: 30, keyBy: byUser });
+const tokenRateLimit = rateLimit({ windowMs: 60 * 1000, max: 20, keyBy: byUser });
 
 // Hoi dap theo bai dang: docs/PLAN-hoi-dap-theo-bai.md muc 3.3
 router.get(
@@ -113,5 +114,14 @@ router.get(
 );
 
 router.get("/unread", requireApp, requireUser, defaultRateLimit, requireDatabase, chatController.unread);
+
+router.post(
+  "/realtime-token",
+  requireApp,
+  requireUser,
+  tokenRateLimit,
+  requireDatabase,
+  chatController.realtimeToken,
+);
 
 export default router;

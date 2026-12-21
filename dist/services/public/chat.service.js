@@ -23,6 +23,7 @@ const publicPost_model_1 = __importDefault(require("../../models/publicPost.mode
 const publicUpload_config_1 = __importDefault(require("../../configs/publicUpload.config"));
 const publicToken_util_1 = __importDefault(require("../../utils/publicToken.util"));
 const chat_validate_1 = __importDefault(require("../../validates/public/chat.validate"));
+const realtime_service_1 = __importDefault(require("./realtime.service"));
 const storage_service_1 = __importDefault(require("./storage.service"));
 // Hoi dap theo bai dang (docs/PLAN-hoi-dap-theo-bai.md muc 3.1 - 3.3).
 // Khong import post.service: post.service goi chat.service khi xoa bai -> vong lap.
@@ -146,9 +147,9 @@ const retryOnDuplicate = (run) => __awaiter(void 0, void 0, void 0, function* ()
         throw error;
     }
 });
-// Day su kien realtime sau khi da ghi DB. HD-3 noi sang realtime.service (Ably); loi khi day khong lam hong request.
-const notify = (_app, _postId, _name, _data) => __awaiter(void 0, void 0, void 0, function* () {
-    // Chua co realtime o HD-1
+// Day su kien realtime (muc 3.4) sau khi da ghi DB. Loi khi day chi ghi log, request van thanh cong.
+const notify = (app, postId, name, data) => __awaiter(void 0, void 0, void 0, function* () {
+    yield realtime_service_1.default.publish(app, postId, name, data);
 });
 // GET /chat/posts/:postId/messages
 const messages = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, postId, viewer, query, }) {
@@ -592,6 +593,17 @@ const removeForPost = (app, postId) => __awaiter(void 0, void 0, void 0, functio
         members: members.deletedCount,
     };
 });
+// POST /chat/realtime-token: token Ably chi cho kenh cua 1 bai (subscribe + presence).
+// Chua cau hinh Ably -> { enabled: false }, trinh duyet tu hoi lai server.
+const realtimeToken = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, postId, user }) {
+    const post = yield findReadablePost(app, postId, user);
+    if (!realtime_service_1.default.isEnabled()) {
+        return { enabled: false };
+    }
+    const userKey = publicToken_util_1.default.userKey(app, user.id);
+    const { channel, tokenRequest } = yield realtime_service_1.default.createTokenRequest(app, post._id, userKey);
+    return { enabled: true, tokenRequest, channel, userKey };
+});
 const chatService = {
     messages,
     send,
@@ -604,5 +616,6 @@ const chatService = {
     inbox,
     unread,
     removeForPost,
+    realtimeToken,
 };
 exports.default = chatService;

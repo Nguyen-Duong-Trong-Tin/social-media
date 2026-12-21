@@ -22,6 +22,7 @@ const publicUpload_model_1 = __importDefault(require("../../models/publicUpload.
 const post_validate_1 = __importDefault(require("../../validates/public/post.validate"));
 const chat_service_1 = __importDefault(require("./chat.service"));
 const progress_service_1 = __importDefault(require("./progress.service"));
+const realtime_service_1 = __importDefault(require("./realtime.service"));
 const storage_service_1 = __importDefault(require("./storage.service"));
 const upload_service_1 = __importDefault(require("./upload.service"));
 const FILE_NOT_FOUND = "File not found or already used, please upload again";
@@ -320,6 +321,12 @@ const update = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, id, use
     const updated = (yield publicPost_model_1.default.findOneAndUpdate({ _id: post._id, app, deleted: false, "owner.id": user.id }, { $set: changes }, { new: true }).lean());
     if (!updated) {
         throw new publicError_helper_1.PublicHttpError(404, "Post not found");
+    }
+    // Nguoi dang mo hoi dap cua bai thay ngay hoi dap bi tat / bat lai (PLAN-hoi-dap-theo-bai.md muc 3.4)
+    if (changes.allowQuestions !== undefined && changes.allowQuestions !== (post.allowQuestions !== false)) {
+        yield realtime_service_1.default.publish(app, post._id, "room.updated", {
+            allowQuestions: changes.allowQuestions,
+        });
     }
     return toDetail(updated, user);
 });

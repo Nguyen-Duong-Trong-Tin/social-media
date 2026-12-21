@@ -21,6 +21,7 @@ import postValidate, {
 } from "../../validates/public/post.validate";
 import chatService from "./chat.service";
 import progressService from "./progress.service";
+import realtimeService from "./realtime.service";
 import storageService from "./storage.service";
 import uploadService from "./upload.service";
 
@@ -437,6 +438,12 @@ const update = async ({
   ).lean()) as IPublicPost | null;
   if (!updated) {
     throw new PublicHttpError(404, "Post not found");
+  }
+  // Nguoi dang mo hoi dap cua bai thay ngay hoi dap bi tat / bat lai (PLAN-hoi-dap-theo-bai.md muc 3.4)
+  if (changes.allowQuestions !== undefined && changes.allowQuestions !== (post.allowQuestions !== false)) {
+    await realtimeService.publish(app, post._id, "room.updated", {
+      allowQuestions: changes.allowQuestions,
+    });
   }
   return toDetail(updated, user);
 };

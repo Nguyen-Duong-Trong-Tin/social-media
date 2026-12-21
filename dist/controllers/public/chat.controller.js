@@ -115,6 +115,12 @@ const inbox = handle("inbox", (_req, res) => chat_service_1.default.inbox({
 }));
 // GET /v1/public/chat/unread
 const unread = handle("unread", (_req, res) => chat_service_1.default.unread({ app: app(res), user: user(res) }));
+// POST /v1/public/chat/realtime-token
+const realtimeToken = handle("realtime token", (req, res) => chat_service_1.default.realtimeToken({
+    app: app(res),
+    postId: (req.body || {}).postId,
+    user: user(res),
+}));
 const chatController = {
     messages,
     send,
@@ -126,5 +132,6 @@ const chatController = {
     read,
     inbox,
     unread,
+    realtimeToken,
 };
 exports.default = chatController;
