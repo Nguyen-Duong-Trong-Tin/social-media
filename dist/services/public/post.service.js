@@ -133,6 +133,7 @@ const create = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, user, i
             tags: input.tags,
             visibility: input.visibility,
             allowDownload: input.allowDownload,
+            allowQuestions: input.allowQuestions,
             file: toPostFile(mainFile),
             attachments: attachments.map(toPostFile),
             thumbnail: thumbnail
@@ -206,7 +207,7 @@ const toDetail = (post, viewer) => __awaiter(void 0, void 0, void 0, function* (
     const progress = post.kind === publicPost_enum_1.EPublicPostKind.video
         ? yield progress_service_1.default.findMine(post.app, viewer === null || viewer === void 0 ? void 0 : viewer.id, [post._id])
         : new Map();
-    return withMyProgress(Object.assign(Object.assign({}, (yield toListItem(post))), { description: post.description, allowDownload: post.allowDownload, fileUrl: yield viewUrl(post.file.key, post.file.name), attachments: yield Promise.all(post.attachments.map((attachment) => __awaiter(void 0, void 0, void 0, function* () {
+    return withMyProgress(Object.assign(Object.assign({}, (yield toListItem(post))), { description: post.description, allowDownload: post.allowDownload, allowQuestions: post.allowQuestions !== false, fileUrl: yield viewUrl(post.file.key, post.file.name), attachments: yield Promise.all(post.attachments.map((attachment) => __awaiter(void 0, void 0, void 0, function* () {
             return ({
                 name: attachment.name,
                 size: attachment.size,

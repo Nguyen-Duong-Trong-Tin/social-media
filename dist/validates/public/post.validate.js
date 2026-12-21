@@ -177,6 +177,9 @@ const parsePostInfo = (body, kind, partial) => {
     if (has("allowDownload")) {
         info.allowDownload = parseBoolean(body.allowDownload, "allowDownload", true);
     }
+    if (has("allowQuestions")) {
+        info.allowQuestions = parseBoolean(body.allowQuestions, "allowQuestions", true);
+    }
     return info;
 };
 const badRequest = (res, message) => res.status(400).json({ status: false, message });

@@ -185,6 +185,7 @@ const create = async ({
       tags: input.tags,
       visibility: input.visibility,
       allowDownload: input.allowDownload,
+      allowQuestions: input.allowQuestions,
       file: toPostFile(mainFile),
       attachments: attachments.map(toPostFile),
       thumbnail: thumbnail
@@ -273,6 +274,7 @@ const toDetail = async (post: IPublicPost, viewer?: PublicUser | null) => {
     ...(await toListItem(post)),
     description: post.description,
     allowDownload: post.allowDownload,
+    allowQuestions: post.allowQuestions !== false,
     fileUrl: await viewUrl(post.file.key, post.file.name),
     attachments: await Promise.all(
       post.attachments.map(async (attachment) => ({

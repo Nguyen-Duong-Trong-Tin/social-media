@@ -43,6 +43,7 @@ export interface PublicPostInfo {
   tags: string[];
   visibility: EPublicPostVisibility;
   allowDownload: boolean;
+  allowQuestions: boolean;
 }
 
 // Du lieu tao bai da kiem tra va chuan hoa (res.locals.postInput)
@@ -235,6 +236,9 @@ const parsePostInfo = (
   if (has("visibility")) info.visibility = parseVisibility(body.visibility);
   if (has("allowDownload")) {
     info.allowDownload = parseBoolean(body.allowDownload, "allowDownload", true);
+  }
+  if (has("allowQuestions")) {
+    info.allowQuestions = parseBoolean(body.allowQuestions, "allowQuestions", true);
   }
 
   return info;

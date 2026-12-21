@@ -90,6 +90,11 @@ const PublicPostSchema = new mongoose_1.default.Schema({
         type: Boolean,
         default: true,
     },
+    // Cho phep hoi dap duoi bai (docs/PLAN-hoi-dap-theo-bai.md); bai cu khong co truong nay = bat
+    allowQuestions: {
+        type: Boolean,
+        default: true,
+    },
     file: {
         type: PublicPostFileSchema,
         required: true,

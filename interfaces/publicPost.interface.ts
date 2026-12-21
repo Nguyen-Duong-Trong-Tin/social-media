@@ -37,6 +37,8 @@ interface IPublicPost {
   tags: string[];
   visibility: EPublicPostVisibility;
   allowDownload: boolean;
+  // Bai cu khong co truong nay: coi nhu true
+  allowQuestions?: boolean;
   file: IPublicPostFile;
   attachments: IPublicPostFile[];
   thumbnail: IPublicPostThumbnail | null;

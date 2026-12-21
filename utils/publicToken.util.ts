@@ -73,10 +73,20 @@ const verifyGoogleState = (state: unknown): string | null => {
   }
 };
 
+// Ma an danh cua 1 nguoi trong 1 app (hoi dap: "tin cua toi", nguoi tha cam xuc, nguoi dang truc tuyen).
+// HMAC bang khoa cua token public: khong suy nguoc ra id Google, cung nguoi cung app luon ra cung ma.
+const userKey = (app: string, userId: string): string =>
+  crypto
+    .createHmac("sha256", getSecret())
+    .update(`${app}:${userId}`)
+    .digest("hex")
+    .slice(0, 16);
+
 const publicTokenUtil = {
   generateAccessToken,
   verifyAccessToken,
   generateGoogleState,
   verifyGoogleState,
+  userKey,
 };
 export default publicTokenUtil;
