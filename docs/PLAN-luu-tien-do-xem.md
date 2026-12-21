@@ -13,8 +13,8 @@ Cập nhật: 21/12/2026 · Backend: `social-media` (phần `/v1/public`) · Fro
 
 ## Tiến độ
 
-- [ ] **TD-0** · Tạo nhánh `feature/watch-progress` ở cả hai repo *(bạn tự làm)*
-- [ ] **TD-1** · Backend: lưu, đọc, xóa tiến độ (`/v1/public/progress`)
+- [x] **TD-0** · Tạo nhánh `feature/watch-progress` ở cả hai repo *(21/12, AI làm trên máy Mac: nhánh tạo từ `main` ở cả 2 repo, file plan này ở commit đầu nhánh)*
+- [x] **TD-1** · Backend: lưu, đọc, xóa tiến độ (`/v1/public/progress`) *(21/12, máy Mac không tới được Atlas nên chạy backend local với **MongoDB 7 trong Docker** (`docker run -d --name kho-mongo-test -p 127.0.0.1:27018:27017 mongo:7`, chạy server với `DATABASE_URL=mongodb://127.0.0.1:27018/kho-test PORT=3100`, không sửa `.env`) và bài mẫu nạp thẳng vào `publicPosts`. Phần Tự kiểm tra: đủ 10 lệnh đúng kết quả mong đợi. Kiểm tra thêm 49 mục đạt: bài riêng tư của người khác / tài liệu / đã xóa / app khác → `skipped`; mục sai không làm hỏng mục khác; trùng `postId` giữ bản mới nhất; `watchedAt` tương lai hạ về giờ server; `position` lố ≤ 5 giây kẹp về `duration`; `done` không tắt; 400 / 401; người khác và app khác không đọc / xóa được; lọc, phân trang, `summary`, bài bị xóa hoặc chuyển riêng tư sau thì ẩn và đếm lại; 8 request cùng lúc tạo mới không lỗi, giữ bản mới nhất; PUT thứ 31 / phút → 429, tài khoản khác cùng IP vẫn gửi được; đủ 3 index; MongoDB tắt → 503, bật lại tự chạy. Ghi bằng `collection.bulkWrite` cập nhật dạng pipeline (không qua Mongoose), trùng khóa khi 2 request cùng tạo mới thì chạy lại 1 lần. Ký `thumbnailUrl` viết lại trong `progress.service.ts` (cùng thời hạn xem) thay vì import `post.service.ts`, vì TD-2 cho `post.service` gọi `progress.service`: tránh vòng import. Rate limit: thêm `keyBy` vào `rateLimit.middleware.ts`, khóa `user:<app>:<id>`; route cũ vẫn đếm theo IP)*
 - [ ] **TD-2** · Backend: `myProgress` trong danh sách và chi tiết video, xóa bài thì xóa tiến độ, tài liệu API
 - [ ] **TD-3** · `api.js`: tiến độ theo tài khoản, hàng chờ gửi, gộp tiến độ khi đăng nhập, dọn khi đăng xuất
 - [ ] **TD-4** · Trang xem bài giảng và danh sách bài giảng dùng tiến độ trên tài khoản
