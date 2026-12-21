@@ -20,6 +20,7 @@ const publicText_helper_1 = __importDefault(require("../../helpers/publicText.he
 const publicPost_model_1 = __importDefault(require("../../models/publicPost.model"));
 const publicUpload_model_1 = __importDefault(require("../../models/publicUpload.model"));
 const post_validate_1 = __importDefault(require("../../validates/public/post.validate"));
+const progress_service_1 = __importDefault(require("./progress.service"));
 const storage_service_1 = __importDefault(require("./storage.service"));
 const upload_service_1 = __importDefault(require("./upload.service"));
 const FILE_NOT_FOUND = "File not found or already used, please upload again";
@@ -194,18 +195,25 @@ const toListItem = (post) => __awaiter(void 0, void 0, void 0, function* () {
         createdAt: post.createdAt,
     });
 });
+// myProgress (docs/PLAN-luu-tien-do-xem.md muc 3.2): chi bai video co truong nay;
+// nguoi xem chua dang nhap hoac chua xem -> null. Bai tai lieu: khong them truong.
+const withMyProgress = (item, post, progress) => post.kind === publicPost_enum_1.EPublicPostKind.video
+    ? Object.assign(Object.assign({}, item), { myProgress: progress.get(String(post._id)) || null }) : item;
 // Chi tiet bai (muc 3.5): phan tu danh sach + mo ta, URL xem tep chinh va tai lieu kem, quyen cua nguoi xem.
 // viewer: nguoi xem da dang nhap (co the khong co).
 const toDetail = (post, viewer) => __awaiter(void 0, void 0, void 0, function* () {
     const isOwner = Boolean(viewer && viewer.id === post.owner.id);
-    return Object.assign(Object.assign({}, (yield toListItem(post))), { description: post.description, allowDownload: post.allowDownload, fileUrl: yield viewUrl(post.file.key, post.file.name), attachments: yield Promise.all(post.attachments.map((attachment) => __awaiter(void 0, void 0, void 0, function* () {
+    const progress = post.kind === publicPost_enum_1.EPublicPostKind.video
+        ? yield progress_service_1.default.findMine(post.app, viewer === null || viewer === void 0 ? void 0 : viewer.id, [post._id])
+        : new Map();
+    return withMyProgress(Object.assign(Object.assign({}, (yield toListItem(post))), { description: post.description, allowDownload: post.allowDownload, fileUrl: yield viewUrl(post.file.key, post.file.name), attachments: yield Promise.all(post.attachments.map((attachment) => __awaiter(void 0, void 0, void 0, function* () {
             return ({
                 name: attachment.name,
                 size: attachment.size,
                 ext: attachment.ext,
                 url: yield viewUrl(attachment.key, attachment.name),
             });
-        }))), isOwner, canDownload: post.allowDownload || isOwner, updatedAt: post.updatedAt });
+        }))), isOwner, canDownload: post.allowDownload || isOwner, updatedAt: post.updatedAt }), post, progress);
 });
 // Sap phu theo _id de phan trang on dinh khi nhieu bai cung gia tri
 const SORT_FIELDS = {
@@ -254,8 +262,11 @@ const list = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, viewer, q
             .select(LIST_EXCLUDED_FIELDS)
             .lean(),
     ]);
+    // Tien do xem cua nguoi dang nhap voi cac video trong trang: 1 truy van cho ca trang
+    const pagePosts = posts;
+    const progress = yield progress_service_1.default.findMine(app, viewer === null || viewer === void 0 ? void 0 : viewer.id, pagePosts.filter((post) => post.kind === publicPost_enum_1.EPublicPostKind.video).map((post) => post._id));
     // Ky URL la phep tinh cuc bo, khong goi kho qua mang
-    const items = yield Promise.all(posts.map((post) => toListItem(post)));
+    const items = yield Promise.all(pagePosts.map((post) => __awaiter(void 0, void 0, void 0, function* () { return withMyProgress(yield toListItem(post), post, progress); })));
     return {
         items,
         pagination: {
@@ -337,6 +348,16 @@ const remove = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, id, use
         postId: String(post._id),
         status: publicPost_enum_1.EPublicUploadStatus.used,
     });
+    // Tien do xem cua moi nguoi voi video nay (PLAN-luu-tien-do-xem.md TD-2).
+    // Loi chi ghi log: bai van xoa xong, GET /progress da tu an muc co bai da xoa.
+    if (post.kind === publicPost_enum_1.EPublicPostKind.video) {
+        try {
+            yield progress_service_1.default.removeForPost(app, post._id);
+        }
+        catch (error) {
+            console.error("Public post delete: watch progress left, hidden from /progress:", error);
+        }
+    }
     return { id: String(post._id) };
 });
 // POST /posts/:id/view: +1 luot xem, chi voi bai public chua xoa. Khong doi updatedAt.

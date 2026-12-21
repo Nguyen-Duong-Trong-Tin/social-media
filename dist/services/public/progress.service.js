@@ -237,6 +237,31 @@ const list = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, user, que
         },
     };
 });
+// Tien do cua 1 nguoi voi nhieu bai trong 1 truy van ($in postId).
+// Khong dang nhap hoac khong co bai nao -> Map rong, khong truy van.
+const findMine = (app, userId, postIds) => __awaiter(void 0, void 0, void 0, function* () {
+    const found = new Map();
+    if (!userId || !postIds.length) {
+        return found;
+    }
+    const docs = yield publicWatchProgress_model_1.default.find({ app, userId, postId: { $in: postIds } })
+        .select("postId position duration done watchedAt")
+        .lean();
+    docs.forEach((doc) => {
+        found.set(String(doc.postId), {
+            position: doc.position,
+            duration: doc.duration,
+            done: Boolean(doc.done),
+            watchedAt: new Date(doc.watchedAt).getTime(),
+        });
+    });
+    return found;
+});
+// Xoa bai dang (post.service.remove): xoa tien do cua moi nguoi voi bai do trong app
+const removeForPost = (app, postId) => __awaiter(void 0, void 0, void 0, function* () {
+    const result = yield publicWatchProgress_model_1.default.deleteMany({ app, postId });
+    return { deleted: result.deletedCount };
+});
 // DELETE /progress/:postId: xoa 1 muc khoi lich su cua chinh minh; khong co van tra ket qua (deleted 0)
 const removeOne = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, user, postId }) {
     if (!progress_validate_1.default.isPostId(postId)) {
@@ -260,5 +285,7 @@ const progressService = {
     list,
     removeOne,
     removeAll,
+    findMine,
+    removeForPost,
 };
 exports.default = progressService;

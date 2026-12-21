@@ -89,12 +89,13 @@ const index = (req: Request, res: Response) => {
           url: `${base}/posts?kind=&subject=&grade=&docType=&ext=&hasAnswer=1&q=&sort=newest|views|downloads&page=&limit=&mine=1&exclude=`,
           headers: optionalAuthHeader,
           returns: "{ items, pagination }",
+          note: "With a token, each video has myProgress = { position, duration, done, watchedAt } or null",
         },
         {
           method: "GET",
           url: `${base}/posts/:id`,
           headers: optionalAuthHeader,
-          returns: "post detail with fileUrl, attachments[].url, isOwner, canDownload",
+          returns: "post detail with fileUrl, attachments[].url, isOwner, canDownload, myProgress (videos)",
         },
         {
           method: "PATCH",
@@ -119,6 +120,35 @@ const index = (req: Request, res: Response) => {
           url: `${base}/posts/:id/download?attachment=<index, optional>`,
           headers: optionalAuthHeader,
           returns: "{ url, fileName, size }",
+        },
+        // Tien do xem video theo tai khoan: can X-App-Name, dang nhap va MongoDB
+        {
+          method: "PUT",
+          url: `${base}/progress`,
+          headers: authHeader,
+          body: {
+            items: "[{ postId, position (s), duration (s), done, watchedAt (ms) }] (1-100)",
+          },
+          returns: '{ items: [{ postId, status: "saved" | "stale" | "skipped" }] }',
+          note: "Newer watchedAt wins; done never turns off. 30 requests per minute per account",
+        },
+        {
+          method: "GET",
+          url: `${base}/progress?status=watching|done|all&page=&limit=`,
+          headers: authHeader,
+          returns: "{ items: [{ postId, position, duration, ratio, done, watchedAt, post }], pagination, summary }",
+        },
+        {
+          method: "DELETE",
+          url: `${base}/progress/:postId`,
+          headers: authHeader,
+          note: "Remove one video from my watch history",
+        },
+        {
+          method: "DELETE",
+          url: `${base}/progress`,
+          headers: authHeader,
+          note: "Clear my whole watch history in this app",
         },
       ],
     },

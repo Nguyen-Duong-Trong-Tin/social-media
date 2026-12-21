@@ -19,6 +19,7 @@ import postValidate, {
   PublicPostListQuery,
   PublicPostSort,
 } from "../../validates/public/post.validate";
+import progressService from "./progress.service";
 import storageService from "./storage.service";
 import uploadService from "./upload.service";
 
@@ -248,12 +249,27 @@ const toListItem = async (post: IPublicPost) => ({
   createdAt: post.createdAt,
 });
 
+// myProgress (docs/PLAN-luu-tien-do-xem.md muc 3.2): chi bai video co truong nay;
+// nguoi xem chua dang nhap hoac chua xem -> null. Bai tai lieu: khong them truong.
+const withMyProgress = <T extends object>(
+  item: T,
+  post: IPublicPost,
+  progress: Map<string, unknown>,
+) =>
+  post.kind === EPublicPostKind.video
+    ? { ...item, myProgress: progress.get(String(post._id)) || null }
+    : item;
+
 // Chi tiet bai (muc 3.5): phan tu danh sach + mo ta, URL xem tep chinh va tai lieu kem, quyen cua nguoi xem.
 // viewer: nguoi xem da dang nhap (co the khong co).
 const toDetail = async (post: IPublicPost, viewer?: PublicUser | null) => {
   const isOwner = Boolean(viewer && viewer.id === post.owner.id);
+  const progress =
+    post.kind === EPublicPostKind.video
+      ? await progressService.findMine(post.app, viewer?.id, [post._id])
+      : new Map();
 
-  return {
+  return withMyProgress({
     ...(await toListItem(post)),
     description: post.description,
     allowDownload: post.allowDownload,
@@ -269,7 +285,7 @@ const toDetail = async (post: IPublicPost, viewer?: PublicUser | null) => {
     isOwner,
     canDownload: post.allowDownload || isOwner,
     updatedAt: post.updatedAt,
-  };
+  }, post, progress);
 };
 
 // Sap phu theo _id de phan trang on dinh khi nhieu bai cung gia tri
@@ -324,8 +340,18 @@ const list = async ({
       .lean(),
   ]);
 
+  // Tien do xem cua nguoi dang nhap voi cac video trong trang: 1 truy van cho ca trang
+  const pagePosts = posts as unknown as IPublicPost[];
+  const progress = await progressService.findMine(
+    app,
+    viewer?.id,
+    pagePosts.filter((post) => post.kind === EPublicPostKind.video).map((post) => post._id),
+  );
+
   // Ky URL la phep tinh cuc bo, khong goi kho qua mang
-  const items = await Promise.all(posts.map((post) => toListItem(post as unknown as IPublicPost)));
+  const items = await Promise.all(
+    pagePosts.map(async (post) => withMyProgress(await toListItem(post), post, progress)),
+  );
 
   return {
     items,
@@ -444,6 +470,16 @@ const remove = async ({ app, id, user }: { app: string; id: unknown; user: Publi
     postId: String(post._id),
     status: EPublicUploadStatus.used,
   });
+
+  // Tien do xem cua moi nguoi voi video nay (PLAN-luu-tien-do-xem.md TD-2).
+  // Loi chi ghi log: bai van xoa xong, GET /progress da tu an muc co bai da xoa.
+  if (post.kind === EPublicPostKind.video) {
+    try {
+      await progressService.removeForPost(app, post._id);
+    } catch (error) {
+      console.error("Public post delete: watch progress left, hidden from /progress:", error);
+    }
+  }
   return { id: String(post._id) };
 };
 

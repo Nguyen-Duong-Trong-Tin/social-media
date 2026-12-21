@@ -289,6 +289,46 @@ const list = async ({
   };
 };
 
+// myProgress tra kem moi bai video trong GET /posts, GET /posts/:id (muc 3.2); watchedAt la mili giay
+export interface PublicMyProgress {
+  position: number;
+  duration: number;
+  done: boolean;
+  watchedAt: number;
+}
+
+// Tien do cua 1 nguoi voi nhieu bai trong 1 truy van ($in postId).
+// Khong dang nhap hoac khong co bai nao -> Map rong, khong truy van.
+const findMine = async (
+  app: string,
+  userId: string | null | undefined,
+  postIds: unknown[],
+): Promise<Map<string, PublicMyProgress>> => {
+  const found = new Map<string, PublicMyProgress>();
+  if (!userId || !postIds.length) {
+    return found;
+  }
+
+  const docs = await PublicWatchProgressModel.find({ app, userId, postId: { $in: postIds } })
+    .select("postId position duration done watchedAt")
+    .lean();
+  docs.forEach((doc) => {
+    found.set(String(doc.postId), {
+      position: doc.position,
+      duration: doc.duration,
+      done: Boolean(doc.done),
+      watchedAt: new Date(doc.watchedAt as Date).getTime(),
+    });
+  });
+  return found;
+};
+
+// Xoa bai dang (post.service.remove): xoa tien do cua moi nguoi voi bai do trong app
+const removeForPost = async (app: string, postId: unknown) => {
+  const result = await PublicWatchProgressModel.deleteMany({ app, postId });
+  return { deleted: result.deletedCount };
+};
+
 // DELETE /progress/:postId: xoa 1 muc khoi lich su cua chinh minh; khong co van tra ket qua (deleted 0)
 const removeOne = async ({ app, user, postId }: { app: string; user: PublicUser; postId: unknown }) => {
   if (!progressValidate.isPostId(postId)) {
@@ -314,5 +354,7 @@ const progressService = {
   list,
   removeOne,
   removeAll,
+  findMine,
+  removeForPost,
 };
 export default progressService;

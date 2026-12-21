@@ -1,9 +1,10 @@
 # API public
 
-Nhóm API dành cho frontend bên ngoài gọi vào để dùng 3 chức năng: **trò chuyện với AI**, **đăng nhập bằng Google** và **đăng tài liệu & video**.
+Nhóm API dành cho frontend bên ngoài gọi vào để dùng 4 chức năng: **trò chuyện với AI**, **đăng nhập bằng Google**, **đăng tài liệu & video** và **lưu tiến độ xem video theo tài khoản**.
 
 - Trò chuyện với AI và đăng nhập Google không dùng MongoDB, nên vẫn chạy khi database đang tạm dừng.
 - Tài liệu & video cần MongoDB (lưu bài đăng) và kho lưu file Backblaze B2 (lưu tệp). Khi một trong hai chưa sẵn sàng, chỉ các endpoint này trả 503; hai chức năng kia vẫn chạy.
+- Tiến độ xem video cần MongoDB (không cần kho lưu file).
 - Gọi được từ mọi domain (CORS mở), trả về JSON dạng `{ status, message, data }`.
 - Địa chỉ gốc: `https://social-media-taupe-pi.vercel.app/v1/public`
 - Mở địa chỉ gốc bằng trình duyệt để xem danh sách endpoint.
@@ -14,6 +15,7 @@ Nhóm API dành cho frontend bên ngoài gọi vào để dùng 3 chức năng: 
 | `GET` | `/v1/public/auth/google?redirect=<URL>` | Mở trang đăng nhập Google, xong quay về `<URL>` kèm token |
 | `GET` | `/v1/public/auth/me` | Lấy thông tin người dùng từ token |
 | | `/v1/public/uploads/...`, `/v1/public/posts/...` | Đăng, xem, sửa, xóa, tải tài liệu & video (mục 3) |
+| | `/v1/public/progress/...` | Lưu, đọc, xóa phút đã xem của từng video theo tài khoản (mục 4) |
 
 ---
 
@@ -214,8 +216,8 @@ Cột "Đăng nhập": `có` = bắt buộc token; `tùy` = không bắt buộc,
 | `POST` | `/uploads/sign` | có | Xin URL tải lên |
 | `DELETE` | `/uploads` | có | Xóa tệp đã tải lên nhưng chưa đăng |
 | `POST` | `/posts` | có | Tạo bài đăng |
-| `GET` | `/posts` | tùy | Danh sách: lọc, tìm, sắp xếp, phân trang. `mine=1` = bài của tôi |
-| `GET` | `/posts/:id` | tùy | Chi tiết, kèm URL xem tệp |
+| `GET` | `/posts` | tùy | Danh sách: lọc, tìm, sắp xếp, phân trang. `mine=1` = bài của tôi. Có token: video kèm `myProgress` (mục 4.6) |
+| `GET` | `/posts/:id` | tùy | Chi tiết, kèm URL xem tệp. Có token: video kèm `myProgress` |
 | `PATCH` | `/posts/:id` | có (chủ bài) | Sửa thông tin, không đổi tệp |
 | `DELETE` | `/posts/:id` | có (chủ bài) | Xóa bài và xóa hẳn tệp trong kho |
 | `POST` | `/posts/:id/view` | không | +1 lượt xem |
@@ -327,6 +329,8 @@ Thành công trả **201** với chi tiết bài (như `GET /posts/:id`). Mỗi 
 }
 ```
 
+Bài **video** có thêm trường `myProgress`: gửi kèm token thì là tiến độ xem của chính người đó (`{ position, duration, done, watchedAt }`, mục 4.6), chưa xem hoặc không gửi token thì `null`. Bài tài liệu không có trường này.
+
 **`GET /posts/:id`**: các trường như một phần tử danh sách, thêm:
 
 ```json
@@ -341,11 +345,11 @@ Thành công trả **201** với chi tiết bài (như `GET /posts/:id`). Mỗi 
 }
 ```
 
-Bài không có, đã xóa, hoặc là bài riêng tư của người khác → 404 `Post not found`.
+Bài video có thêm `myProgress` như ở danh sách. Bài không có, đã xóa, hoặc là bài riêng tư của người khác → 404 `Post not found`.
 
 **`PATCH /posts/:id`**: gửi trường nào thì sửa trường đó, cùng luật với `POST /posts`: `title`, `description`, `subject`, `grade`, `docType`, `hasAnswer`, `tags`, `visibility`, `allowDownload`. Không sửa được tệp, `kind`, `durationSec`. Với video, `docType` và `hasAnswer` bị bỏ qua. Trả chi tiết bài.
 
-**`DELETE /posts/:id`** → `{ id }`. Tệp chính, tài liệu kèm, ảnh bìa bị xóa hẳn khỏi kho.
+**`DELETE /posts/:id`** → `{ id }`. Tệp chính, tài liệu kèm, ảnh bìa bị xóa hẳn khỏi kho. Video thì tiến độ xem của mọi người với video đó cũng bị xóa.
 
 **`POST /posts/:id/view`** → `{ views }`. Chỉ tính bài công khai. Nên gọi một lần mỗi phiên (đánh dấu trong `sessionStorage`).
 
@@ -407,11 +411,146 @@ npx ts-node scripts/publicStorageCors.ts --show   # chỉ xem
 2. Thêm domain của frontend vào `PUBLIC_REDIRECT_ORIGINS` cả trên Vercel lẫn `.env` máy chạy script, rồi chạy lại `npx ts-node scripts/publicStorageCors.ts` (mục 3.7).
 3. Frontend gửi header `X-App-Name: nhom-2`. Dữ liệu tự tách riêng, không cần sửa backend.
 
+## 4. Tiến độ xem video
+
+Người xem **đã đăng nhập** được lưu phút đã xem của từng video lên server, nên đổi máy, đổi trình duyệt vẫn xem tiếp đúng chỗ. Dữ liệu tách theo app + tài khoản + video; chỉ chính người xem đọc được (người đăng video cũng không xem được). Người xem chưa đăng nhập thì frontend tự lưu trong trình duyệt, server không nhận.
+
+**Quy ước chung**: header `X-App-Name` như mục 3, mọi endpoint `/progress` cần `Authorization: Bearer <token>`. Thời lượng, vị trí tính bằng **giây**; `watchedAt` là **mili giây** (`Date.now()`), cả khi gửi lên lẫn khi trả về.
+
+### 4.1 Luồng lưu và đọc
+
+```
+Đang xem              mỗi 5 giây: ghi vào trình duyệt (hàng chờ)
+                      tối đa 1 lần / 60 giây, và khi tạm dừng, xem hết, chuyển tab, rời trang:
+                      PUT /progress gửi cả hàng chờ; thành công thì bỏ khỏi hàng chờ
+Mở video              GET /posts/:id trả myProgress → tua tới position
+Danh sách video       GET /posts trả myProgress cho từng video → thanh đã xem
+Tiếp tục xem, lịch sử GET /progress?status=watching | all
+```
+
+Gửi hỏng (mất mạng, server lỗi, trình duyệt bỏ request lúc đóng tab) thì giữ lại trong hàng chờ, gửi lần sau. Vì vậy gửi mỗi 60 giây là đủ, không mất tiến độ.
+
+### 4.2 Danh sách endpoint
+
+| Method | Đường dẫn | Chức năng |
+|---|---|---|
+| `PUT` | `/progress` | Lưu tiến độ của 1–100 video một lần |
+| `GET` | `/progress` | Lịch sử xem của tôi: lọc, phân trang, đếm |
+| `DELETE` | `/progress/:postId` | Xóa một video khỏi lịch sử. Không có thì vẫn trả 200 |
+| `DELETE` | `/progress` | Xóa toàn bộ lịch sử xem của tôi trong app |
+
+### 4.3 `PUT /progress`
+
+```json
+{
+  "items": [
+    { "postId": "6b26a3146beb64dafd0c5e56", "position": 754.2, "duration": 2710, "done": false, "watchedAt": 1797825000000 }
+  ]
+}
+```
+
+| Trường | Kiểu | Ghi chú |
+|---|---|---|
+| `postId` | string | id bài video |
+| `position` | số ≥ 0 (giây) | Vị trí đang xem. Lớn hơn `duration` tối đa 5 giây thì được kẹp về `duration` |
+| `duration` | số 1 – 86400 (giây) | Thời lượng đọc từ thẻ `<video>` |
+| `done` | boolean | Không bắt buộc (mặc định `false`). `true` = đã xem quá 95% |
+| `watchedAt` | số (mili giây) | Thời điểm xem tới `position`. Lớn hơn giờ server thì bị hạ về giờ server |
+
+Kết quả, mỗi `postId` một dòng (gửi trùng `postId` thì chỉ giữ mục `watchedAt` mới nhất):
+
+```json
+{ "items": [{ "postId": "6b26a3146beb64dafd0c5e56", "status": "saved" }] }
+```
+
+| `status` | Ý nghĩa | Frontend nên |
+|---|---|---|
+| `saved` | Đã lưu | Bỏ khỏi hàng chờ |
+| `stale` | Server đang có bản `watchedAt` mới hơn (xem ở máy khác), giữ bản đó. `done` vẫn được bật nếu bản gửi lên đã xem quá 95% | Bỏ khỏi hàng chờ |
+| `skipped` | Mục sai (số âm, `position` lố quá 5 giây...), hoặc bài không có, đã xóa, không phải video, khác app, là bài riêng tư của người khác | Bỏ khỏi hàng chờ, không gửi lại |
+
+Luật ghi: chưa có thì tạo mới; có rồi thì `watchedAt` mới hơn mới được ghi đè vị trí; "đã xem hết" (`done`) một khi đã có thì không mất, kể cả khi xem lại từ đầu. Server ghi mỗi mục bằng một lệnh cập nhật có điều kiện, nên hai máy gửi cùng lúc không ghi đè nhau sai thứ tự.
+
+Rời trang thì gửi bằng `fetch(..., { keepalive: true })` để request không bị hủy khi tab đóng:
+
+```js
+fetch(API + "/progress", {
+  method: "PUT",
+  keepalive: true,
+  headers: { "Content-Type": "application/json", "X-App-Name": "kho-tai-lieu-static", Authorization: "Bearer " + token },
+  body: JSON.stringify({ items }),
+});
+```
+
+### 4.4 `GET /progress`
+
+| Tham số | Ví dụ | Ghi chú |
+|---|---|---|
+| `status` | `watching` | `watching` = đang xem dở (5% < `ratio` < 95%), `done` = đã xem hết, `all` (mặc định). Một video xem lại từ đầu có thể nằm trong cả `watching` và `done` |
+| `page`, `limit` | `page=2&limit=10` | Mặc định trang 1, 12 mục; `limit` tối đa 50 |
+
+Sắp theo `watchedAt` mới nhất trước. Mục có bài đã xóa, không còn xem được (chuyển thành riêng tư của người khác) bị bỏ qua và không được đếm.
+
+```json
+{
+  "items": [
+    {
+      "postId": "6b26a3146beb64dafd0c5e56",
+      "position": 754.2,
+      "duration": 2710,
+      "ratio": 0.278,
+      "done": false,
+      "watchedAt": 1797825000000,
+      "post": {
+        "id": "6b26a3146beb64dafd0c5e56",
+        "title": "Con lắc lò xo – Dao động điều hòa",
+        "subject": "ly",
+        "subjectLabel": "Vật lí",
+        "grade": 12,
+        "durationSec": 2710,
+        "thumbnailUrl": "https://s3.us-west-004.backblazeb2.com/...",
+        "owner": { "name": "Trần Thu Hà", "picture": "https://lh3.googleusercontent.com/..." }
+      }
+    }
+  ],
+  "pagination": { "page": 1, "limit": 12, "total": 1, "totalPages": 1 },
+  "summary": { "total": 5, "watching": 1, "done": 4 }
+}
+```
+
+`pagination.total` đếm theo `status` đang lọc; `summary` luôn đếm trên toàn bộ lịch sử (dùng cho ô số liệu "Bài giảng đã xem" = `summary.done`). `thumbnailUrl` có hạn 6 giờ như mục 3.4.
+
+### 4.5 Xóa
+
+- `DELETE /progress/:postId` → `{ deleted: 0 | 1 }`. Không có (hoặc id sai định dạng) vẫn trả 200 với `deleted: 0`.
+- `DELETE /progress` → `{ deleted: <số mục> }`, chỉ xóa lịch sử của chính người gọi trong app đang dùng.
+- Người đăng xóa video (`DELETE /posts/:id`) thì tiến độ của mọi người với video đó cũng bị xóa.
+
+### 4.6 `myProgress` trong bài đăng
+
+`GET /posts` và `GET /posts/:id` gửi kèm token: mỗi bài video có `myProgress` = `{ position, duration, done, watchedAt }` của chính người xem, chưa xem thì `null`. Không gửi token: `myProgress` = `null`. Bài tài liệu không có trường này. Danh sách lấy tiến độ cho cả trang bằng một truy vấn.
+
+```json
+"myProgress": { "position": 754.2, "duration": 2710, "done": false, "watchedAt": 1797825000000 }
+```
+
+### 4.7 Giới hạn và lỗi
+
+- Số lần gọi mỗi phút **cho mỗi tài khoản** (không theo IP, vì cả lớp học thường dùng chung một IP): `PUT /progress` 30, các endpoint `/progress` còn lại 60. Frontend gửi tối đa 1 lần / phút khi đang xem, nên xem 1 giờ tốn khoảng 60–70 lần `PUT`.
+- Không giới hạn số video trong lịch sử của mỗi người.
+
+| HTTP | Khi nào |
+|---|---|
+| 400 | Thiếu hoặc sai `X-App-Name`; `items` không phải mảng, rỗng hoặc quá 100 mục; một mục không phải object hoặc `postId` không phải chuỗi. Mục sai kiểu khác (số âm, thiếu `duration`...) thì chỉ mục đó `skipped` |
+| 401 | Chưa đăng nhập, token sai hoặc hết hạn. Frontend giữ hàng chờ để gửi sau khi đăng nhập lại |
+| 429 | Gửi quá nhiều, xem header `Retry-After`. Giữ hàng chờ, gửi lại sau |
+| 503 | Database đang tạm dừng. Giữ hàng chờ, gửi lại sau |
+
 ---
 
 ## Biến môi trường
 
-Dùng lại các biến sẵn có: `GEMINI_API_KEY`, `GEMINI_MODEL`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URI`, `TOKEN_SECRET`, và `DATABASE_URL` cho tài liệu & video.
+Dùng lại các biến sẵn có: `GEMINI_API_KEY`, `GEMINI_MODEL`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URI`, `TOKEN_SECRET`, và `DATABASE_URL` cho tài liệu & video và tiến độ xem. Tiến độ xem không cần biến mới.
 
 Tài liệu & video bắt buộc có 5 biến của kho lưu file (thiếu thì các endpoint cần kho trả 503 `File storage is not configured`):
 
