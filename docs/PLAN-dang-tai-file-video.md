@@ -37,8 +37,8 @@ Cập nhật: 19/12/2026 · Backend: `social-media` (phần `/v1/public`) · Kh�
 - Mở rộng, tùy chọn (làm sau FE-7, thứ tự nào cũng được):
   - [ ] **MR-1** · Ảnh bìa video tự động
   - [ ] **MR-2** · Video bằng link YouTube
-  - [ ] **MR-3** · Trang chủ và bộ lọc dùng số liệu thật
-  - [ ] **MR-4** · Trang cá nhân: quản lý bài đăng, lịch sử xem
+  - [ ] **MR-3** · Trang chủ và bộ lọc dùng số liệu thật *(khối "Tiếp tục học" đã làm ở TD-5 của [PLAN-luu-tien-do-xem.md](PLAN-luu-tien-do-xem.md), theo tài khoản)*
+  - [ ] **MR-4** · Trang cá nhân: quản lý bài đăng *(lịch sử xem đã làm ở TD-5 của [PLAN-luu-tien-do-xem.md](PLAN-luu-tien-do-xem.md), theo tài khoản)*
   - [ ] **MR-5** · Bình luận, hỏi đáp
   - [ ] **MR-6** · Đánh giá sao
   - [ ] **MR-7** · Tự dọn tệp đã tải lên nhưng không đăng
@@ -753,7 +753,7 @@ Cập nhật mục 3.3, 3.5 của PLAN và docs/public-api.md. Chạy npx tsc --
 Backend: GET /v1/public/posts/stats (requireApp, requireDatabase; khai báo trước route /:id) trả { totals: { documents, videos }, bySubject: { <môn>: số bài } }, chỉ tính bài public chưa xóa, dùng aggregate.
 Frontend:
 - tai-lieu.html: số cạnh từng môn ở bộ lọc lấy từ bySubject.
-- index.html: "Tài liệu nổi bật" = GET /posts?kind=document&sort=views&limit=4; "Bài giảng mới" = GET /posts?kind=video&limit=4; "Tiếp tục học" = video xem dở trong localStorage (ktl.progress.*). Khối nào không có dữ liệu thì ẩn, giữ nguyên các khối khác.
+- index.html: "Tài liệu nổi bật" = GET /posts?kind=document&sort=views&limit=4; "Bài giảng mới" = GET /posts?kind=video&limit=4. Khối nào không có dữ liệu thì ẩn, giữ nguyên các khối khác. Không đụng khối "Tiếp tục học" (assets/js/index.js, đã làm theo tài khoản ở PLAN-luu-tien-do-xem.md TD-5).
 Cập nhật mục 3.5 của PLAN và docs/public-api.md. Chạy npx tsc --noEmit -p tsconfig.json. Báo lại file đã đổi. Không commit.
 ```
 
@@ -761,8 +761,8 @@ Cập nhật mục 3.5 của PLAN và docs/public-api.md. Chạy npx tsc --noEmi
 
 ```text
 Đọc social-media/docs/PLAN-dang-tai-file-video.md (mục 1 và 3) rồi làm bước MR-4 trong repo kho-tai-lieu-static (không cần sửa backend).
-ca-nhan.html dùng dữ liệu thật: thông tin tài khoản Google (KTL.getUser); dung lượng đã dùng / hạn mức (GET /uploads/usage, có thanh tiến độ); tab "Bài đăng của tôi" (GET /posts?mine=1, lọc tài liệu / video, nút đổi nhanh Công khai ↔ Chỉ mình tôi bằng PATCH, nút Xóa có xác nhận); tab "Lịch sử xem" (từ localStorage ktl.progress.*, có nút xóa lịch sử). Chưa đăng nhập → KTL.requireLogin(). Ẩn các khối dữ liệu giả còn lại.
-Tạo assets/js/ca-nhan.js. Báo lại file đã đổi. Không commit.
+ca-nhan.html dùng dữ liệu thật: thông tin tài khoản Google (KTL.getUser); dung lượng đã dùng / hạn mức (GET /uploads/usage, có thanh tiến độ); tab "Bài đăng của tôi" (GET /posts?mine=1, lọc tài liệu / video, nút đổi nhanh Công khai ↔ Chỉ mình tôi bằng PATCH, nút Xóa có xác nhận). Không làm lại khối "Lịch sử xem bài giảng" và ô "Bài giảng đã xem": đã làm theo tài khoản ở PLAN-luu-tien-do-xem.md TD-5 (KTL.progress.fetchList), giữ nguyên. Khách vẫn xem được lịch sử trong trình duyệt, nên chỉ các phần cần tài khoản mới yêu cầu đăng nhập. Ẩn các khối dữ liệu giả còn lại.
+Viết tiếp assets/js/ca-nhan.js (đã có phần lịch sử xem). Báo lại file đã đổi. Không commit.
 ```
 
 ### MR-5 · Bình luận, hỏi đáp
