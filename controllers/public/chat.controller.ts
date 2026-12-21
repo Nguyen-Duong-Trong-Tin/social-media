@@ -4,6 +4,8 @@ import publicErrorHelper from "../../helpers/publicError.helper";
 import chatService from "../../services/public/chat.service";
 import { PublicUser } from "../../utils/publicToken.util";
 import {
+  PublicChatInboxQuery,
+  PublicChatMembershipInput,
   PublicChatMessagesQuery,
   PublicChatSendInput,
 } from "../../validates/public/chat.validate";
@@ -66,9 +68,84 @@ const remove = async (req: Request, res: Response) => {
   }
 };
 
+// Bo khung chung: goi service, tra { status, message, data }; loi qua sendError
+const handle =
+  (label: string, run: (req: Request, res: Response) => Promise<unknown>) =>
+  async (req: Request, res: Response) => {
+    try {
+      const data = await run(req, res);
+      return res.json({ status: true, message: "OK", data });
+    } catch (error) {
+      return sendError(res, label, error);
+    }
+  };
+
+const app = (res: Response) => res.locals.publicApp as string;
+const user = (res: Response) => res.locals.publicUser as PublicUser;
+
+// PUT /v1/public/chat/messages/:id/reactions
+const react = handle("reaction", (req, res) => {
+  const { emoji, on } = res.locals.chatReaction as { emoji: string; on: boolean };
+  return chatService.react({ app: app(res), messageId: req.params.id, user: user(res), emoji, on });
+});
+
+// PUT /v1/public/chat/messages/:id/pin
+const pin = handle("pin", (req, res) =>
+  chatService.pin({
+    app: app(res),
+    messageId: req.params.id,
+    user: user(res),
+    pinned: res.locals.chatFlag as boolean,
+  }),
+);
+
+// PUT /v1/public/chat/messages/:id/block-author
+const blockAuthor = handle("block", (req, res) =>
+  chatService.blockAuthor({
+    app: app(res),
+    messageId: req.params.id,
+    user: user(res),
+    blocked: res.locals.chatFlag as boolean,
+  }),
+);
+
+// PUT /v1/public/chat/posts/:postId/membership
+const membership = handle("membership", (req, res) =>
+  chatService.updateMembership({
+    app: app(res),
+    postId: req.params.postId,
+    user: user(res),
+    input: res.locals.chatMembership as PublicChatMembershipInput,
+  }),
+);
+
+// POST /v1/public/chat/posts/:postId/read
+const read = handle("read", (req, res) =>
+  chatService.markRead({ app: app(res), postId: req.params.postId, user: user(res) }),
+);
+
+// GET /v1/public/chat/inbox
+const inbox = handle("inbox", (_req, res) =>
+  chatService.inbox({
+    app: app(res),
+    user: user(res),
+    query: res.locals.chatInboxQuery as PublicChatInboxQuery,
+  }),
+);
+
+// GET /v1/public/chat/unread
+const unread = handle("unread", (_req, res) => chatService.unread({ app: app(res), user: user(res) }));
+
 const chatController = {
   messages,
   send,
   remove,
+  react,
+  pin,
+  blockAuthor,
+  membership,
+  read,
+  inbox,
+  unread,
 };
 export default chatController;

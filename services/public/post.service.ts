@@ -19,6 +19,7 @@ import postValidate, {
   PublicPostListQuery,
   PublicPostSort,
 } from "../../validates/public/post.validate";
+import chatService from "./chat.service";
 import progressService from "./progress.service";
 import storageService from "./storage.service";
 import uploadService from "./upload.service";
@@ -481,6 +482,14 @@ const remove = async ({ app, id, user }: { app: string; id: unknown; user: Publi
     } catch (error) {
       console.error("Public post delete: watch progress left, hidden from /progress:", error);
     }
+  }
+
+  // Hoi dap cua bai (PLAN-hoi-dap-theo-bai.md HD-2). Loi chi ghi log: bai van xoa xong,
+  // hop tin va GET messages da tu an phong co bai da xoa.
+  try {
+    await chatService.removeForPost(app, post._id);
+  } catch (error) {
+    console.error("Public post delete: Q&A messages left, hidden from /chat:", error);
   }
   return { id: String(post._id) };
 };

@@ -20,6 +20,7 @@ const publicText_helper_1 = __importDefault(require("../../helpers/publicText.he
 const publicPost_model_1 = __importDefault(require("../../models/publicPost.model"));
 const publicUpload_model_1 = __importDefault(require("../../models/publicUpload.model"));
 const post_validate_1 = __importDefault(require("../../validates/public/post.validate"));
+const chat_service_1 = __importDefault(require("./chat.service"));
 const progress_service_1 = __importDefault(require("./progress.service"));
 const storage_service_1 = __importDefault(require("./storage.service"));
 const upload_service_1 = __importDefault(require("./upload.service"));
@@ -358,6 +359,14 @@ const remove = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, id, use
         catch (error) {
             console.error("Public post delete: watch progress left, hidden from /progress:", error);
         }
+    }
+    // Hoi dap cua bai (PLAN-hoi-dap-theo-bai.md HD-2). Loi chi ghi log: bai van xoa xong,
+    // hop tin va GET messages da tu an phong co bai da xoa.
+    try {
+        yield chat_service_1.default.removeForPost(app, post._id);
+    }
+    catch (error) {
+        console.error("Public post delete: Q&A messages left, hidden from /chat:", error);
     }
     return { id: String(post._id) };
 });

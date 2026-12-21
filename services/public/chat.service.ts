@@ -16,16 +16,22 @@ import PublicChatMemberModel from "../../models/publicChatMember.model";
 import PublicChatMessageModel from "../../models/publicChatMessage.model";
 import PublicChatRoomModel from "../../models/publicChatRoom.model";
 import PublicPostModel from "../../models/publicPost.model";
+import publicUploadConfig from "../../configs/publicUpload.config";
 import publicTokenUtil, { PublicUser } from "../../utils/publicToken.util";
 import chatValidate, {
+  PublicChatInboxQuery,
+  PublicChatMembershipInput,
   PublicChatMessagesQuery,
   PublicChatSendInput,
 } from "../../validates/public/chat.validate";
+import storageService from "./storage.service";
 
 // Hoi dap theo bai dang (docs/PLAN-hoi-dap-theo-bai.md muc 3.1 - 3.3).
 // Khong import post.service: post.service goi chat.service khi xoa bai -> vong lap.
 const EXCERPT_LENGTH = 80;
 const MAX_PINNED = 3;
+// So tin chua doc dem toi da (hien "99+")
+const MAX_UNREAD = 99;
 
 const POST_NOT_FOUND = "Post not found";
 const MESSAGE_NOT_FOUND = "Message not found";
@@ -74,6 +80,16 @@ const excerptOf = (text: string): string => {
   return clean.length > EXCERPT_LENGTH ? `${clean.slice(0, EXCERPT_LENGTH - 1)}…` : clean;
 };
 
+// Cam xuc tra ra ngoai: bo muc khong con ai
+const reactionsView = (reactions: IPublicChatMessage["reactions"] = []) =>
+  reactions
+    .filter((reaction) => reaction.userKeys.length > 0)
+    .map((reaction) => ({
+      emoji: reaction.emoji,
+      count: reaction.userKeys.length,
+      userKeys: reaction.userKeys,
+    }));
+
 // Tin tra ra ngoai (muc 3.3). Khong tra userId; tin da xoa van tra de giu cho trong hoi thoai.
 const toMessage = (doc: IPublicChatMessage, ownerId: string) => ({
   id: String(doc._id),
@@ -92,15 +108,7 @@ const toMessage = (doc: IPublicChatMessage, ownerId: string) => ({
         excerpt: doc.replyTo.deleted ? "" : doc.replyTo.excerpt,
         deleted: Boolean(doc.replyTo.deleted),
       },
-  reactions: doc.deleted
-    ? []
-    : (doc.reactions || [])
-        .filter((reaction) => reaction.userKeys.length > 0)
-        .map((reaction) => ({
-          emoji: reaction.emoji,
-          count: reaction.userKeys.length,
-          userKeys: reaction.userKeys,
-        })),
+  reactions: doc.deleted ? [] : reactionsView(doc.reactions),
   pinned: Boolean(doc.pinned) && !doc.deleted,
   deleted: Boolean(doc.deleted),
   deletedBy: doc.deleted ? doc.deletedBy : null,
@@ -425,9 +433,408 @@ const remove = async ({
   return view;
 };
 
+// Tin + bai cua tin, kiem tra nguoi dung xem duoc bai. Tin khong co / khong xem duoc -> 404.
+const findMessageContext = async (app: string, messageId: unknown, user: PublicUser) => {
+  if (!chatValidate.isObjectId(messageId)) {
+    throw new PublicHttpError(404, MESSAGE_NOT_FOUND);
+  }
+  const message = (await PublicChatMessageModel.findOne({ _id: messageId, app }).lean()) as
+    | IPublicChatMessage
+    | null;
+  if (!message) {
+    throw new PublicHttpError(404, MESSAGE_NOT_FOUND);
+  }
+  const post = await findReadablePost(app, String(message.postId), user);
+  return { message, post, isOwner: post.owner.id === user.id };
+};
+
+// Chi chu bai duoc ghim, chan nguoi
+const requireOwner = (isOwner: boolean) => {
+  if (!isOwner) {
+    throw new PublicHttpError(403, "Only the owner of this post can do this");
+  }
+};
+
+// PUT /chat/messages/:id/reactions: bat / tat 1 cam xuc cua minh. Cap nhat nguyen tu tren mang reactions.
+const react = async ({
+  app,
+  messageId,
+  user,
+  emoji,
+  on,
+}: {
+  app: string;
+  messageId: unknown;
+  user: PublicUser;
+  emoji: string;
+  on: boolean;
+}) => {
+  const { message, post, isOwner } = await findMessageContext(app, messageId, user);
+  if (message.deleted) {
+    throw new PublicHttpError(404, MESSAGE_NOT_FOUND);
+  }
+  if (!isOwner) {
+    const member = await PublicChatMemberModel.findOne({ app, postId: post._id, userId: user.id })
+      .select("blocked")
+      .lean();
+    if (member?.blocked) {
+      throw new PublicHttpError(403, SEND_BLOCKED_MESSAGES[EPublicChatSendBlockReason.blocked]);
+    }
+  }
+
+  const userKey = publicTokenUtil.userKey(app, user.id);
+  const id = message._id;
+  if (on) {
+    // Da co cam xuc nay: them minh vao; chua co: tao muc moi. 2 nguoi cung tao -> lan 2 them vao muc vua tao.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const added = await PublicChatMessageModel.updateOne(
+        { _id: id, deleted: false, "reactions.emoji": emoji },
+        { $addToSet: { "reactions.$.userKeys": userKey } },
+        { timestamps: false },
+      );
+      if (added.matchedCount) break;
+      const pushed = await PublicChatMessageModel.updateOne(
+        { _id: id, deleted: false, "reactions.emoji": { $ne: emoji } },
+        { $push: { reactions: { emoji, userKeys: [userKey] } } },
+        { timestamps: false },
+      );
+      if (pushed.matchedCount) break;
+    }
+  } else {
+    await PublicChatMessageModel.updateOne(
+      { _id: id, "reactions.emoji": emoji },
+      { $pull: { "reactions.$.userKeys": userKey } },
+      { timestamps: false },
+    );
+    // Bo muc cam xuc khong con ai
+    await PublicChatMessageModel.updateOne(
+      { _id: id },
+      { $pull: { reactions: { userKeys: { $size: 0 } } } },
+      { timestamps: false },
+    );
+  }
+
+  const updated = (await PublicChatMessageModel.findById(id).select("reactions deleted").lean()) as
+    | Pick<IPublicChatMessage, "reactions" | "deleted">
+    | null;
+  if (!updated || updated.deleted) {
+    throw new PublicHttpError(404, MESSAGE_NOT_FOUND);
+  }
+  const reactions = reactionsView(updated.reactions);
+  await notify(app, post._id, "message.reactions", { id: String(id), reactions });
+  return { id: String(id), reactions };
+};
+
+// PUT /chat/messages/:id/pin: chi chu bai; toi da 3 tin ghim moi phong
+const pin = async ({
+  app,
+  messageId,
+  user,
+  pinned,
+}: {
+  app: string;
+  messageId: unknown;
+  user: PublicUser;
+  pinned: boolean;
+}) => {
+  const { message, post, isOwner } = await findMessageContext(app, messageId, user);
+  requireOwner(isOwner);
+  if (message.deleted) {
+    throw new PublicHttpError(404, MESSAGE_NOT_FOUND);
+  }
+
+  if (pinned && !message.pinned) {
+    const count = await PublicChatMessageModel.countDocuments({
+      app,
+      postId: post._id,
+      pinned: true,
+      deleted: false,
+    });
+    if (count >= MAX_PINNED) {
+      throw new PublicHttpError(409, `At most ${MAX_PINNED} messages can be pinned, unpin one first`);
+    }
+  }
+
+  const updated = (await PublicChatMessageModel.findOneAndUpdate(
+    { _id: message._id, deleted: false },
+    { $set: { pinned, pinnedAt: pinned ? message.pinnedAt || new Date() : null } },
+    { new: true, timestamps: false },
+  ).lean()) as IPublicChatMessage | null;
+  if (!updated) {
+    throw new PublicHttpError(404, MESSAGE_NOT_FOUND);
+  }
+
+  const view = toMessage(updated, post.owner.id);
+  await notify(app, post._id, "message.pinned", { id: view.id, pinned: view.pinned });
+  return view;
+};
+
+// PUT /chat/messages/:id/block-author: chu bai chan / bo chan tac gia cua 1 tin (khong lo id nguoi do)
+const blockAuthor = async ({
+  app,
+  messageId,
+  user,
+  blocked,
+}: {
+  app: string;
+  messageId: unknown;
+  user: PublicUser;
+  blocked: boolean;
+}) => {
+  const { message, post, isOwner } = await findMessageContext(app, messageId, user);
+  requireOwner(isOwner);
+  if (message.userId === user.id) {
+    throw new PublicHttpError(400, "You cannot block yourself");
+  }
+
+  await retryOnDuplicate(() =>
+    PublicChatMemberModel.updateOne(
+      { app, postId: post._id, userId: message.userId },
+      { $set: { blocked } },
+      { upsert: true },
+    ),
+  );
+  return { userKey: message.userKey, authorName: message.author?.name || "", blocked };
+};
+
+// PUT /chat/posts/:postId/membership: theo doi / tat thong bao
+const updateMembership = async ({
+  app,
+  postId,
+  user,
+  input,
+}: {
+  app: string;
+  postId: unknown;
+  user: PublicUser;
+  input: PublicChatMembershipInput;
+}) => {
+  const post = await findReadablePost(app, postId, user);
+  const member = (await retryOnDuplicate(() =>
+    PublicChatMemberModel.findOneAndUpdate(
+      { app, postId: post._id, userId: user.id },
+      { $set: input },
+      { upsert: true, new: true },
+    ).lean(),
+  )) as IPublicChatMember;
+  return { following: Boolean(member.following), muted: Boolean(member.muted) };
+};
+
+// POST /chat/posts/:postId/read: da doc toi bay gio (khong doi following)
+const markRead = async ({ app, postId, user }: { app: string; postId: unknown; user: PublicUser }) => {
+  const post = await findReadablePost(app, postId, user);
+  const lastReadAt = new Date();
+  await retryOnDuplicate(() =>
+    PublicChatMemberModel.updateOne(
+      { app, postId: post._id, userId: user.id },
+      { $set: { lastReadAt } },
+      { upsert: true },
+    ),
+  );
+  return { lastReadAt };
+};
+
+// Cac buoc aggregate chung cho hop tin va so chua doc: phong toi theo doi, kem phong va bai con xem duoc.
+// hasUnread: tin cuoi cua phong la cua nguoi khac va moi hon lan doc cuoi (gui tin thi lastReadAt = gio gui).
+const followedRoomsPipeline = (app: string, user: PublicUser, extraMatch: Record<string, unknown>) => {
+  const userKey = publicTokenUtil.userKey(app, user.id);
+  return [
+    { $match: { app, userId: user.id, following: true, ...extraMatch } },
+    {
+      $lookup: {
+        from: PublicChatRoomModel.collection.name,
+        let: { postId: "$postId" },
+        pipeline: [
+          { $match: { $expr: { $and: [{ $eq: ["$postId", "$$postId"] }, { $eq: ["$app", app] }] } } },
+          { $project: { messageCount: 1, lastMessageAt: 1, lastMessage: 1 } },
+        ],
+        as: "room",
+      },
+    },
+    { $set: { room: { $first: "$room" } } },
+    {
+      $lookup: {
+        from: PublicPostModel.collection.name,
+        let: { postId: "$postId" },
+        pipeline: [
+          { $match: { $expr: { $eq: ["$_id", "$$postId"] } } },
+          {
+            $match: {
+              app,
+              deleted: false,
+              $or: [{ visibility: EPublicPostVisibility.public }, { "owner.id": user.id }],
+            },
+          },
+          {
+            $project: {
+              kind: 1,
+              title: 1,
+              subject: 1,
+              thumbnail: 1,
+              "owner.id": 1,
+              "owner.name": 1,
+              "owner.picture": 1,
+            },
+          },
+        ],
+        as: "post",
+      },
+    },
+    { $unwind: "$post" },
+    {
+      $set: {
+        hasUnread: {
+          $and: [
+            { $ne: [{ $ifNull: ["$room.lastMessageAt", null] }, null] },
+            { $gt: ["$room.lastMessageAt", "$lastReadAt"] },
+            { $ne: ["$room.lastMessage.userKey", userKey] },
+          ],
+        },
+        sortAt: { $ifNull: ["$room.lastMessageAt", "$updatedAt"] },
+      },
+    },
+  ];
+};
+
+interface InboxDoc {
+  postId: unknown;
+  lastReadAt: Date;
+  muted?: boolean;
+  room?: Pick<IPublicChatRoom, "messageCount" | "lastMessageAt" | "lastMessage">;
+  post: {
+    _id: unknown;
+    kind: string;
+    title: string;
+    subject: string;
+    thumbnail?: { key: string } | null;
+    owner: { id: string; name?: string; picture?: string };
+  };
+  hasUnread: boolean;
+}
+
+// So tin chua doc cua 1 phong: tin chua xoa cua nguoi khac moi hon lan doc cuoi (toi da 99)
+const countUnread = async (app: string, doc: InboxDoc, userId: string) => {
+  if (!doc.hasUnread) return 0;
+  const docs = await PublicChatMessageModel.find({
+    app,
+    postId: doc.postId,
+    deleted: false,
+    userId: { $ne: userId },
+    createdAt: { $gt: doc.lastReadAt },
+  })
+    .select("_id")
+    .limit(MAX_UNREAD)
+    .lean();
+  return docs.length;
+};
+
+// Ky URL anh bia giong danh sach bai dang (phep tinh cuc bo)
+const thumbnailUrl = async (key?: string | null) =>
+  key && storageService.isConfigured()
+    ? storageService.createViewUrl({ key, expiresIn: publicUploadConfig.URL_EXPIRES_IN.view })
+    : null;
+
+// GET /chat/inbox: phong toi theo doi, moi nhat truoc; filter all | unread | mine
+const inbox = async ({
+  app,
+  user,
+  query,
+}: {
+  app: string;
+  user: PublicUser;
+  query: PublicChatInboxQuery;
+}) => {
+  const { page, limit, filter } = query;
+  const itemMatch: Record<string, unknown> =
+    filter === "unread" ? { hasUnread: true } : filter === "mine" ? { "post.owner.id": user.id } : {};
+
+  const [result] = (await PublicChatMemberModel.aggregate([
+    ...followedRoomsPipeline(app, user, {}),
+    {
+      $facet: {
+        // Cung cach dem voi GET /unread: khong tinh phong da tat thong bao
+        unread: [{ $match: { hasUnread: true, muted: { $ne: true } } }, { $count: "rooms" }],
+        count: [{ $match: itemMatch }, { $count: "total" }],
+        items: [
+          { $match: itemMatch },
+          { $sort: { sortAt: -1, _id: -1 } },
+          { $skip: (page - 1) * limit },
+          { $limit: limit },
+        ],
+      },
+    },
+  ])) as { unread: { rooms: number }[]; count: { total: number }[]; items: InboxDoc[] }[];
+
+  const docs = result?.items || [];
+  const total = result?.count[0]?.total || 0;
+  const items = await Promise.all(
+    docs.map(async (doc) => ({
+      post: {
+        id: String(doc.post._id),
+        kind: doc.post.kind,
+        title: doc.post.title,
+        subject: doc.post.subject,
+        subjectLabel: publicUploadConfig.getSubjectLabel(doc.post.subject),
+        thumbnailUrl: await thumbnailUrl(doc.post.thumbnail?.key),
+        owner: { name: doc.post.owner.name || "", picture: doc.post.owner.picture || "" },
+      },
+      lastMessage: doc.room?.lastMessage
+        ? {
+            authorName: doc.room.lastMessage.authorName,
+            excerpt: doc.room.lastMessage.excerpt,
+            userKey: doc.room.lastMessage.userKey,
+          }
+        : null,
+      lastMessageAt: doc.room?.lastMessageAt || null,
+      messageCount: doc.room?.messageCount || 0,
+      unread: await countUnread(app, doc, user.id),
+      muted: Boolean(doc.muted),
+      isOwner: doc.post.owner.id === user.id,
+    })),
+  );
+
+  return {
+    items,
+    pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+    summary: { unreadRooms: result?.unread[0]?.rooms || 0 },
+  };
+};
+
+// GET /chat/unread: so phong co tin chua doc, khong tinh phong da tat thong bao
+const unread = async ({ app, user }: { app: string; user: PublicUser }) => {
+  const [result] = (await PublicChatMemberModel.aggregate([
+    ...followedRoomsPipeline(app, user, { muted: { $ne: true } }),
+    { $match: { hasUnread: true } },
+    { $count: "rooms" },
+  ])) as { rooms: number }[];
+  return { unreadRooms: result?.rooms || 0 };
+};
+
+// Xoa bai dang (post.service.remove): xoa phong, tin, thanh vien cua bai trong app
+const removeForPost = async (app: string, postId: unknown) => {
+  const [rooms, messages, members] = await Promise.all([
+    PublicChatRoomModel.deleteMany({ app, postId }),
+    PublicChatMessageModel.deleteMany({ app, postId }),
+    PublicChatMemberModel.deleteMany({ app, postId }),
+  ]);
+  return {
+    rooms: rooms.deletedCount,
+    messages: messages.deletedCount,
+    members: members.deletedCount,
+  };
+};
+
 const chatService = {
   messages,
   send,
   remove,
+  react,
+  pin,
+  blockAuthor,
+  updateMembership,
+  markRead,
+  inbox,
+  unread,
+  removeForPost,
 };
 export default chatService;

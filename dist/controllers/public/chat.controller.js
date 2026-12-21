@@ -67,9 +67,64 @@ const remove = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
         return sendError(res, "delete", error);
     }
 });
+// Bo khung chung: goi service, tra { status, message, data }; loi qua sendError
+const handle = (label, run) => (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    try {
+        const data = yield run(req, res);
+        return res.json({ status: true, message: "OK", data });
+    }
+    catch (error) {
+        return sendError(res, label, error);
+    }
+});
+const app = (res) => res.locals.publicApp;
+const user = (res) => res.locals.publicUser;
+// PUT /v1/public/chat/messages/:id/reactions
+const react = handle("reaction", (req, res) => {
+    const { emoji, on } = res.locals.chatReaction;
+    return chat_service_1.default.react({ app: app(res), messageId: req.params.id, user: user(res), emoji, on });
+});
+// PUT /v1/public/chat/messages/:id/pin
+const pin = handle("pin", (req, res) => chat_service_1.default.pin({
+    app: app(res),
+    messageId: req.params.id,
+    user: user(res),
+    pinned: res.locals.chatFlag,
+}));
+// PUT /v1/public/chat/messages/:id/block-author
+const blockAuthor = handle("block", (req, res) => chat_service_1.default.blockAuthor({
+    app: app(res),
+    messageId: req.params.id,
+    user: user(res),
+    blocked: res.locals.chatFlag,
+}));
+// PUT /v1/public/chat/posts/:postId/membership
+const membership = handle("membership", (req, res) => chat_service_1.default.updateMembership({
+    app: app(res),
+    postId: req.params.postId,
+    user: user(res),
+    input: res.locals.chatMembership,
+}));
+// POST /v1/public/chat/posts/:postId/read
+const read = handle("read", (req, res) => chat_service_1.default.markRead({ app: app(res), postId: req.params.postId, user: user(res) }));
+// GET /v1/public/chat/inbox
+const inbox = handle("inbox", (_req, res) => chat_service_1.default.inbox({
+    app: app(res),
+    user: user(res),
+    query: res.locals.chatInboxQuery,
+}));
+// GET /v1/public/chat/unread
+const unread = handle("unread", (_req, res) => chat_service_1.default.unread({ app: app(res), user: user(res) }));
 const chatController = {
     messages,
     send,
     remove,
+    react,
+    pin,
+    blockAuthor,
+    membership,
+    read,
+    inbox,
+    unread,
 };
 exports.default = chatController;

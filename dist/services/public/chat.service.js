@@ -20,12 +20,16 @@ const publicChatMember_model_1 = __importDefault(require("../../models/publicCha
 const publicChatMessage_model_1 = __importDefault(require("../../models/publicChatMessage.model"));
 const publicChatRoom_model_1 = __importDefault(require("../../models/publicChatRoom.model"));
 const publicPost_model_1 = __importDefault(require("../../models/publicPost.model"));
+const publicUpload_config_1 = __importDefault(require("../../configs/publicUpload.config"));
 const publicToken_util_1 = __importDefault(require("../../utils/publicToken.util"));
 const chat_validate_1 = __importDefault(require("../../validates/public/chat.validate"));
+const storage_service_1 = __importDefault(require("./storage.service"));
 // Hoi dap theo bai dang (docs/PLAN-hoi-dap-theo-bai.md muc 3.1 - 3.3).
 // Khong import post.service: post.service goi chat.service khi xoa bai -> vong lap.
 const EXCERPT_LENGTH = 80;
 const MAX_PINNED = 3;
+// So tin chua doc dem toi da (hien "99+")
+const MAX_UNREAD = 99;
 const POST_NOT_FOUND = "Post not found";
 const MESSAGE_NOT_FOUND = "Message not found";
 const SEND_BLOCKED_MESSAGES = {
@@ -54,6 +58,14 @@ const excerptOf = (text) => {
     const clean = text.replace(/\s+/g, " ").trim();
     return clean.length > EXCERPT_LENGTH ? `${clean.slice(0, EXCERPT_LENGTH - 1)}…` : clean;
 };
+// Cam xuc tra ra ngoai: bo muc khong con ai
+const reactionsView = (reactions = []) => reactions
+    .filter((reaction) => reaction.userKeys.length > 0)
+    .map((reaction) => ({
+    emoji: reaction.emoji,
+    count: reaction.userKeys.length,
+    userKeys: reaction.userKeys,
+}));
 // Tin tra ra ngoai (muc 3.3). Khong tra userId; tin da xoa van tra de giu cho trong hoi thoai.
 const toMessage = (doc, ownerId) => {
     var _a, _b;
@@ -74,15 +86,7 @@ const toMessage = (doc, ownerId) => {
                 excerpt: doc.replyTo.deleted ? "" : doc.replyTo.excerpt,
                 deleted: Boolean(doc.replyTo.deleted),
             },
-        reactions: doc.deleted
-            ? []
-            : (doc.reactions || [])
-                .filter((reaction) => reaction.userKeys.length > 0)
-                .map((reaction) => ({
-                emoji: reaction.emoji,
-                count: reaction.userKeys.length,
-                userKeys: reaction.userKeys,
-            })),
+        reactions: doc.deleted ? [] : reactionsView(doc.reactions),
         pinned: Boolean(doc.pinned) && !doc.deleted,
         deleted: Boolean(doc.deleted),
         deletedBy: doc.deleted ? doc.deletedBy : null,
@@ -320,9 +324,285 @@ const remove = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, message
     yield notify(app, message.postId, "message.deleted", { id, deletedBy: view.deletedBy });
     return view;
 });
+// Tin + bai cua tin, kiem tra nguoi dung xem duoc bai. Tin khong co / khong xem duoc -> 404.
+const findMessageContext = (app, messageId, user) => __awaiter(void 0, void 0, void 0, function* () {
+    if (!chat_validate_1.default.isObjectId(messageId)) {
+        throw new publicError_helper_1.PublicHttpError(404, MESSAGE_NOT_FOUND);
+    }
+    const message = (yield publicChatMessage_model_1.default.findOne({ _id: messageId, app }).lean());
+    if (!message) {
+        throw new publicError_helper_1.PublicHttpError(404, MESSAGE_NOT_FOUND);
+    }
+    const post = yield findReadablePost(app, String(message.postId), user);
+    return { message, post, isOwner: post.owner.id === user.id };
+});
+// Chi chu bai duoc ghim, chan nguoi
+const requireOwner = (isOwner) => {
+    if (!isOwner) {
+        throw new publicError_helper_1.PublicHttpError(403, "Only the owner of this post can do this");
+    }
+};
+// PUT /chat/messages/:id/reactions: bat / tat 1 cam xuc cua minh. Cap nhat nguyen tu tren mang reactions.
+const react = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, messageId, user, emoji, on, }) {
+    const { message, post, isOwner } = yield findMessageContext(app, messageId, user);
+    if (message.deleted) {
+        throw new publicError_helper_1.PublicHttpError(404, MESSAGE_NOT_FOUND);
+    }
+    if (!isOwner) {
+        const member = yield publicChatMember_model_1.default.findOne({ app, postId: post._id, userId: user.id })
+            .select("blocked")
+            .lean();
+        if (member === null || member === void 0 ? void 0 : member.blocked) {
+            throw new publicError_helper_1.PublicHttpError(403, SEND_BLOCKED_MESSAGES[publicChat_enum_1.EPublicChatSendBlockReason.blocked]);
+        }
+    }
+    const userKey = publicToken_util_1.default.userKey(app, user.id);
+    const id = message._id;
+    if (on) {
+        // Da co cam xuc nay: them minh vao; chua co: tao muc moi. 2 nguoi cung tao -> lan 2 them vao muc vua tao.
+        for (let attempt = 0; attempt < 2; attempt++) {
+            const added = yield publicChatMessage_model_1.default.updateOne({ _id: id, deleted: false, "reactions.emoji": emoji }, { $addToSet: { "reactions.$.userKeys": userKey } }, { timestamps: false });
+            if (added.matchedCount)
+                break;
+            const pushed = yield publicChatMessage_model_1.default.updateOne({ _id: id, deleted: false, "reactions.emoji": { $ne: emoji } }, { $push: { reactions: { emoji, userKeys: [userKey] } } }, { timestamps: false });
+            if (pushed.matchedCount)
+                break;
+        }
+    }
+    else {
+        yield publicChatMessage_model_1.default.updateOne({ _id: id, "reactions.emoji": emoji }, { $pull: { "reactions.$.userKeys": userKey } }, { timestamps: false });
+        // Bo muc cam xuc khong con ai
+        yield publicChatMessage_model_1.default.updateOne({ _id: id }, { $pull: { reactions: { userKeys: { $size: 0 } } } }, { timestamps: false });
+    }
+    const updated = (yield publicChatMessage_model_1.default.findById(id).select("reactions deleted").lean());
+    if (!updated || updated.deleted) {
+        throw new publicError_helper_1.PublicHttpError(404, MESSAGE_NOT_FOUND);
+    }
+    const reactions = reactionsView(updated.reactions);
+    yield notify(app, post._id, "message.reactions", { id: String(id), reactions });
+    return { id: String(id), reactions };
+});
+// PUT /chat/messages/:id/pin: chi chu bai; toi da 3 tin ghim moi phong
+const pin = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, messageId, user, pinned, }) {
+    const { message, post, isOwner } = yield findMessageContext(app, messageId, user);
+    requireOwner(isOwner);
+    if (message.deleted) {
+        throw new publicError_helper_1.PublicHttpError(404, MESSAGE_NOT_FOUND);
+    }
+    if (pinned && !message.pinned) {
+        const count = yield publicChatMessage_model_1.default.countDocuments({
+            app,
+            postId: post._id,
+            pinned: true,
+            deleted: false,
+        });
+        if (count >= MAX_PINNED) {
+            throw new publicError_helper_1.PublicHttpError(409, `At most ${MAX_PINNED} messages can be pinned, unpin one first`);
+        }
+    }
+    const updated = (yield publicChatMessage_model_1.default.findOneAndUpdate({ _id: message._id, deleted: false }, { $set: { pinned, pinnedAt: pinned ? message.pinnedAt || new Date() : null } }, { new: true, timestamps: false }).lean());
+    if (!updated) {
+        throw new publicError_helper_1.PublicHttpError(404, MESSAGE_NOT_FOUND);
+    }
+    const view = toMessage(updated, post.owner.id);
+    yield notify(app, post._id, "message.pinned", { id: view.id, pinned: view.pinned });
+    return view;
+});
+// PUT /chat/messages/:id/block-author: chu bai chan / bo chan tac gia cua 1 tin (khong lo id nguoi do)
+const blockAuthor = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, messageId, user, blocked, }) {
+    var _b;
+    const { message, post, isOwner } = yield findMessageContext(app, messageId, user);
+    requireOwner(isOwner);
+    if (message.userId === user.id) {
+        throw new publicError_helper_1.PublicHttpError(400, "You cannot block yourself");
+    }
+    yield retryOnDuplicate(() => publicChatMember_model_1.default.updateOne({ app, postId: post._id, userId: message.userId }, { $set: { blocked } }, { upsert: true }));
+    return { userKey: message.userKey, authorName: ((_b = message.author) === null || _b === void 0 ? void 0 : _b.name) || "", blocked };
+});
+// PUT /chat/posts/:postId/membership: theo doi / tat thong bao
+const updateMembership = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, postId, user, input, }) {
+    const post = yield findReadablePost(app, postId, user);
+    const member = (yield retryOnDuplicate(() => publicChatMember_model_1.default.findOneAndUpdate({ app, postId: post._id, userId: user.id }, { $set: input }, { upsert: true, new: true }).lean()));
+    return { following: Boolean(member.following), muted: Boolean(member.muted) };
+});
+// POST /chat/posts/:postId/read: da doc toi bay gio (khong doi following)
+const markRead = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, postId, user }) {
+    const post = yield findReadablePost(app, postId, user);
+    const lastReadAt = new Date();
+    yield retryOnDuplicate(() => publicChatMember_model_1.default.updateOne({ app, postId: post._id, userId: user.id }, { $set: { lastReadAt } }, { upsert: true }));
+    return { lastReadAt };
+});
+// Cac buoc aggregate chung cho hop tin va so chua doc: phong toi theo doi, kem phong va bai con xem duoc.
+// hasUnread: tin cuoi cua phong la cua nguoi khac va moi hon lan doc cuoi (gui tin thi lastReadAt = gio gui).
+const followedRoomsPipeline = (app, user, extraMatch) => {
+    const userKey = publicToken_util_1.default.userKey(app, user.id);
+    return [
+        { $match: Object.assign({ app, userId: user.id, following: true }, extraMatch) },
+        {
+            $lookup: {
+                from: publicChatRoom_model_1.default.collection.name,
+                let: { postId: "$postId" },
+                pipeline: [
+                    { $match: { $expr: { $and: [{ $eq: ["$postId", "$$postId"] }, { $eq: ["$app", app] }] } } },
+                    { $project: { messageCount: 1, lastMessageAt: 1, lastMessage: 1 } },
+                ],
+                as: "room",
+            },
+        },
+        { $set: { room: { $first: "$room" } } },
+        {
+            $lookup: {
+                from: publicPost_model_1.default.collection.name,
+                let: { postId: "$postId" },
+                pipeline: [
+                    { $match: { $expr: { $eq: ["$_id", "$$postId"] } } },
+                    {
+                        $match: {
+                            app,
+                            deleted: false,
+                            $or: [{ visibility: publicPost_enum_1.EPublicPostVisibility.public }, { "owner.id": user.id }],
+                        },
+                    },
+                    {
+                        $project: {
+                            kind: 1,
+                            title: 1,
+                            subject: 1,
+                            thumbnail: 1,
+                            "owner.id": 1,
+                            "owner.name": 1,
+                            "owner.picture": 1,
+                        },
+                    },
+                ],
+                as: "post",
+            },
+        },
+        { $unwind: "$post" },
+        {
+            $set: {
+                hasUnread: {
+                    $and: [
+                        { $ne: [{ $ifNull: ["$room.lastMessageAt", null] }, null] },
+                        { $gt: ["$room.lastMessageAt", "$lastReadAt"] },
+                        { $ne: ["$room.lastMessage.userKey", userKey] },
+                    ],
+                },
+                sortAt: { $ifNull: ["$room.lastMessageAt", "$updatedAt"] },
+            },
+        },
+    ];
+};
+// So tin chua doc cua 1 phong: tin chua xoa cua nguoi khac moi hon lan doc cuoi (toi da 99)
+const countUnread = (app, doc, userId) => __awaiter(void 0, void 0, void 0, function* () {
+    if (!doc.hasUnread)
+        return 0;
+    const docs = yield publicChatMessage_model_1.default.find({
+        app,
+        postId: doc.postId,
+        deleted: false,
+        userId: { $ne: userId },
+        createdAt: { $gt: doc.lastReadAt },
+    })
+        .select("_id")
+        .limit(MAX_UNREAD)
+        .lean();
+    return docs.length;
+});
+// Ky URL anh bia giong danh sach bai dang (phep tinh cuc bo)
+const thumbnailUrl = (key) => __awaiter(void 0, void 0, void 0, function* () {
+    return key && storage_service_1.default.isConfigured()
+        ? storage_service_1.default.createViewUrl({ key, expiresIn: publicUpload_config_1.default.URL_EXPIRES_IN.view })
+        : null;
+});
+// GET /chat/inbox: phong toi theo doi, moi nhat truoc; filter all | unread | mine
+const inbox = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, user, query, }) {
+    var _b, _c;
+    const { page, limit, filter } = query;
+    const itemMatch = filter === "unread" ? { hasUnread: true } : filter === "mine" ? { "post.owner.id": user.id } : {};
+    const [result] = (yield publicChatMember_model_1.default.aggregate([
+        ...followedRoomsPipeline(app, user, {}),
+        {
+            $facet: {
+                // Cung cach dem voi GET /unread: khong tinh phong da tat thong bao
+                unread: [{ $match: { hasUnread: true, muted: { $ne: true } } }, { $count: "rooms" }],
+                count: [{ $match: itemMatch }, { $count: "total" }],
+                items: [
+                    { $match: itemMatch },
+                    { $sort: { sortAt: -1, _id: -1 } },
+                    { $skip: (page - 1) * limit },
+                    { $limit: limit },
+                ],
+            },
+        },
+    ]));
+    const docs = (result === null || result === void 0 ? void 0 : result.items) || [];
+    const total = ((_b = result === null || result === void 0 ? void 0 : result.count[0]) === null || _b === void 0 ? void 0 : _b.total) || 0;
+    const items = yield Promise.all(docs.map((doc) => __awaiter(void 0, void 0, void 0, function* () {
+        var _a, _b, _c, _d;
+        return ({
+            post: {
+                id: String(doc.post._id),
+                kind: doc.post.kind,
+                title: doc.post.title,
+                subject: doc.post.subject,
+                subjectLabel: publicUpload_config_1.default.getSubjectLabel(doc.post.subject),
+                thumbnailUrl: yield thumbnailUrl((_a = doc.post.thumbnail) === null || _a === void 0 ? void 0 : _a.key),
+                owner: { name: doc.post.owner.name || "", picture: doc.post.owner.picture || "" },
+            },
+            lastMessage: ((_b = doc.room) === null || _b === void 0 ? void 0 : _b.lastMessage)
+                ? {
+                    authorName: doc.room.lastMessage.authorName,
+                    excerpt: doc.room.lastMessage.excerpt,
+                    userKey: doc.room.lastMessage.userKey,
+                }
+                : null,
+            lastMessageAt: ((_c = doc.room) === null || _c === void 0 ? void 0 : _c.lastMessageAt) || null,
+            messageCount: ((_d = doc.room) === null || _d === void 0 ? void 0 : _d.messageCount) || 0,
+            unread: yield countUnread(app, doc, user.id),
+            muted: Boolean(doc.muted),
+            isOwner: doc.post.owner.id === user.id,
+        });
+    })));
+    return {
+        items,
+        pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+        summary: { unreadRooms: ((_c = result === null || result === void 0 ? void 0 : result.unread[0]) === null || _c === void 0 ? void 0 : _c.rooms) || 0 },
+    };
+});
+// GET /chat/unread: so phong co tin chua doc, khong tinh phong da tat thong bao
+const unread = (_a) => __awaiter(void 0, [_a], void 0, function* ({ app, user }) {
+    const [result] = (yield publicChatMember_model_1.default.aggregate([
+        ...followedRoomsPipeline(app, user, { muted: { $ne: true } }),
+        { $match: { hasUnread: true } },
+        { $count: "rooms" },
+    ]));
+    return { unreadRooms: (result === null || result === void 0 ? void 0 : result.rooms) || 0 };
+});
+// Xoa bai dang (post.service.remove): xoa phong, tin, thanh vien cua bai trong app
+const removeForPost = (app, postId) => __awaiter(void 0, void 0, void 0, function* () {
+    const [rooms, messages, members] = yield Promise.all([
+        publicChatRoom_model_1.default.deleteMany({ app, postId }),
+        publicChatMessage_model_1.default.deleteMany({ app, postId }),
+        publicChatMember_model_1.default.deleteMany({ app, postId }),
+    ]);
+    return {
+        rooms: rooms.deletedCount,
+        messages: messages.deletedCount,
+        members: members.deletedCount,
+    };
+});
 const chatService = {
     messages,
     send,
     remove,
+    react,
+    pin,
+    blockAuthor,
+    updateMembership,
+    markRead,
+    inbox,
+    unread,
+    removeForPost,
 };
 exports.default = chatService;
